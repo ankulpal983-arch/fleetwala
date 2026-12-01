@@ -1,4 +1,5 @@
-/** Pure pilot rules. No browser or env access so they run under node:test. */
+/** Pure pilot & V2 domain rules. No browser or env access so they run under node:test. */
+import { INDIA_CENTROIDS } from './locations';
 import type { AppStatus, Application, Job, WorkerProfile } from './types';
 
 export const DAILY_LIMIT = 20;
@@ -56,15 +57,19 @@ export function liveGate(opts: { enableFlag: boolean; supabaseConfigured: boolea
   return { requested, showLiveData: requested && wired, blocked: requested && !wired };
 }
 
-/** Allowed state transitions for applications */
+/** Allowed state transitions for applications (V1 + V2 7-stage pipeline). */
 export function isValidAppStatusTransition(current: AppStatus, next: AppStatus): boolean {
   if (current === next) return true;
-  if (current === 'withdrawn' || current === 'rejected' || current === 'hired') return false;
+  if (current === 'withdrawn' || current === 'rejected' || current === 'joined') return false;
+  if (current === 'hired') return next === 'joined';
   const allowed: Record<AppStatus, AppStatus[]> = {
-    applied: ['viewed', 'shortlisted', 'rejected', 'withdrawn'],
-    viewed: ['shortlisted', 'rejected', 'withdrawn'],
-    shortlisted: ['hired', 'rejected', 'withdrawn'],
-    hired: [],
+    applied: ['viewed', 'shortlisted', 'interview_scheduled', 'selected', 'rejected', 'withdrawn'],
+    viewed: ['shortlisted', 'interview_scheduled', 'selected', 'rejected', 'withdrawn'],
+    shortlisted: ['interview_scheduled', 'selected', 'hired', 'rejected', 'withdrawn'],
+    interview_scheduled: ['selected', 'hired', 'rejected', 'withdrawn'],
+    selected: ['hired', 'joined', 'rejected', 'withdrawn'],
+    hired: ['joined'],
+    joined: [],
     rejected: [],
     withdrawn: [],
   };
@@ -107,14 +112,7 @@ export function isAllowedRegistrationRole(role: string): boolean {
 }
 
 /** Supported Indian city hub reference coordinates for approximate on-device matching only. */
-export const CITY_CENTROIDS: Record<string, { lat: number; lng: number }> = {
-  Bengaluru: { lat: 12.9716, lng: 77.5946 },
-  Mumbai: { lat: 19.076, lng: 72.8777 },
-  'Delhi NCR': { lat: 28.6139, lng: 77.209 },
-  Hyderabad: { lat: 17.385, lng: 78.4867 },
-  Pune: { lat: 18.5204, lng: 73.8567 },
-  Chennai: { lat: 13.0827, lng: 80.2707 },
-};
+export const CITY_CENTROIDS: Record<string, { lat: number; lng: number }> = INDIA_CENTROIDS;
 
 export function isValidCoordinate(lat: number, lng: number): boolean {
   return (
@@ -167,4 +165,3 @@ export function normalizeIndianPincode(input: string): string | null {
   const digits = input.replace(/\D/g, '');
   return /^[1-9]\d{5}$/.test(digits) ? digits : null;
 }
-

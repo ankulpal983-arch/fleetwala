@@ -1,13 +1,9 @@
+import { INDIA_LOCATIONS } from './locations';
 import type { Application, AppStatus, Job, PilotState } from './types';
 
-export const CITIES: Record<string, string[]> = {
-  Bengaluru: ['Koramangala', 'HSR Layout', 'Whitefield', 'Yeshwanthpur', 'Electronic City', 'Hebbal'],
-  Mumbai: ['Andheri East', 'Bhiwandi', 'Powai', 'Kurla', 'Thane West', 'Vashi'],
-  'Delhi NCR': ['Okhla', 'Gurugram Sec 18', 'Noida Sec 63', 'Dwarka', 'Kundli', 'Saket'],
-  Hyderabad: ['Gachibowli', 'Kukatpally', 'Shamshabad', 'Madhapur', 'Uppal'],
-  Pune: ['Hinjawadi', 'Chakan', 'Kharadi', 'Wakad', 'Hadapsar'],
-  Chennai: ['Guindy', 'Sriperumbudur', 'Velachery', 'Ambattur', 'T Nagar'],
-};
+export const CITIES: Record<string, string[]> = Object.fromEntries(
+  INDIA_LOCATIONS.map((loc) => [loc.city, loc.localities])
+);
 export const CITY_NAMES = Object.keys(CITIES);
 export const CATEGORIES = ['Delivery', 'Pickup-Drop', 'Warehouse', 'Hub'] as const;
 export const VEHICLES = ['Two-wheeler', 'Bicycle', 'E-bike', 'Three-wheeler', 'None needed'];

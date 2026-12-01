@@ -193,7 +193,7 @@ const jobSchema = z.object({
 type JobForm = z.infer<typeof jobSchema>;
 
 const toForm = (j?: Job): JobForm => ({
-  title: j?.title ?? '', category: j?.category ?? 'Delivery', city: j?.city ?? 'Bengaluru', area: j?.area ?? '',
+  title: j?.title ?? '', category: (j?.category && ['Delivery', 'Pickup-Drop', 'Warehouse', 'Hub'].includes(j.category) ? j.category : 'Delivery') as 'Delivery' | 'Pickup-Drop' | 'Warehouse' | 'Hub', city: j?.city ?? 'Bengaluru', area: j?.area ?? '',
   min_salary: j ? String(j.min_salary) : '', max_salary: j ? String(j.max_salary) : '', shift: j?.shift ?? SHIFTS[1],
   vehicle: j?.vehicle ?? VEHICLES[0], experience: j?.experience ?? EXPERIENCE[0], openings: j ? String(j.openings) : '1',
   expires_at: (j?.expires_at ?? new Date(Date.now() + 21 * 86400000).toISOString()).slice(0, 10),
@@ -574,10 +574,13 @@ export function EmployerJobs() {
 }
 
 const NEXT: Record<AppStatus, AppStatus[]> = {
-  applied: ['viewed', 'shortlisted', 'rejected'],
-  viewed: ['shortlisted', 'rejected'],
-  shortlisted: ['hired', 'rejected'],
-  hired: [],
+  applied: ['viewed', 'shortlisted', 'interview_scheduled', 'selected', 'rejected'],
+  viewed: ['shortlisted', 'interview_scheduled', 'selected', 'rejected'],
+  shortlisted: ['interview_scheduled', 'selected', 'hired', 'rejected'],
+  interview_scheduled: ['selected', 'hired', 'rejected'],
+  selected: ['hired', 'joined', 'rejected'],
+  hired: ['joined'],
+  joined: [],
   rejected: [],
   withdrawn: [],
 };
