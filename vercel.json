@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "corepack pnpm install --frozen-lockfile",
   "buildCommand": "pnpm --filter @workspace/fleetwala run build",
   "outputDirectory": "artifacts/fleetwala/dist/public",
   "cleanUrls": false,

@@ -99,11 +99,15 @@ describe('Pre-Deployment Security, Privacy, Location & Workflow Regression Audit
     assert.ok(adminSrc.includes('getLiveAdminSupportTickets'), 'AdminSupport must query live support_tickets');
   });
 
-  it('6. Deployment configs have single authoritative root vercel.json, valid SPA rewrite, and target fleetwala.app origins', () => {
+  it('6. Deployment configs have single authoritative root vercel.json, valid SPA rewrite, pinned pnpm, and target fleetwala.app origins', () => {
+    const rootPkg = JSON.parse(readSrc('../../package.json'));
+    assert.equal(rootPkg.packageManager, 'pnpm@10.34.9', 'Root package.json must pin verified pnpm 10.x version');
+
     const rootVercel = readSrc('../../vercel.json');
     const nestedVercelPath = path.resolve(process.cwd(), 'vercel.json');
     assert.equal(fs.existsSync(nestedVercelPath), false, 'Nested artifacts/fleetwala/vercel.json must not exist to avoid conflicting Vercel configs');
     const parsed = JSON.parse(rootVercel);
+    assert.equal(parsed.installCommand, 'corepack pnpm install --frozen-lockfile');
     assert.equal(parsed.buildCommand, 'pnpm --filter @workspace/fleetwala run build');
     assert.equal(parsed.outputDirectory, 'artifacts/fleetwala/dist/public');
     assert.equal(parsed.cleanUrls, false, 'cleanUrls must be false when rewrite destination is /index.html');

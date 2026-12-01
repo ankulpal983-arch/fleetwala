@@ -54,7 +54,8 @@ Verified directly from root [vercel.json](file:///d:/Downloads/Fleet-Wala-Builde
 | **Production Branch** | `real-preproduction-conversion` *(until `main` merge is separately authorized)* |
 | **Framework Preset** | `Other` or `Vite` *(root `vercel.json` specifies custom monorepo build & output)* |
 | **Root Directory** | `./` *(Repository Root — recommended so root `vercel.json` builds workspace cleanly)* |
-| **Install Command** | `corepack pnpm install --frozen-lockfile` |
+| **Package Manager** | `pnpm@10.34.9` *(pinned via root `package.json` `packageManager` field; `pnpm-lock.yaml` synchronized across all 9 workspace packages)* |
+| **Install Command** | `corepack pnpm install --frozen-lockfile` *(explicitly set in root `vercel.json` `installCommand`; optionally set `ENABLE_EXPERIMENTAL_COREPACK=1` in Vercel Env Vars)* |
 | **Build Command** | `pnpm --filter @workspace/fleetwala run build` *(executes `vite build --config vite.config.ts`)* |
 | **Output Directory** | `artifacts/fleetwala/dist/public` |
 | **SPA Routing & Headers** | Configured in single authoritative root `vercel.json`: `cleanUrls: false`, `trailingSlash: false`, rewrite `/((?!api/\|api$\|assets/\|favicon\\.ico\|favicon\\.svg\|robots\\.txt\|.*\\.[a-zA-Z0-9]+$).*)` $\to$ `/index.html`, immutable cache on `/assets/(.*)`, plus `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Strict-Transport-Security`, `Permissions-Policy`. *(Removed conflicting nested `artifacts/fleetwala/vercel.json`.)* |
