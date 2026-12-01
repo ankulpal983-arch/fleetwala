@@ -2,11 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "pnpm --filter @workspace/fleetwala run build",
   "outputDirectory": "artifacts/fleetwala/dist/public",
-  "cleanUrls": true,
+  "cleanUrls": false,
   "trailingSlash": false,
   "rewrites": [
     {
-      "source": "/((?!assets/|favicon.ico|favicon.svg|robots.txt).*)",
+      "source": "/((?!api/|api$|assets/|favicon\\.ico|favicon\\.svg|robots\\.txt|.*\\.[a-zA-Z0-9]+$).*)",
       "destination": "/index.html"
     }
   ],

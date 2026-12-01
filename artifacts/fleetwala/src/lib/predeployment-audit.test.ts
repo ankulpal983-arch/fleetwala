@@ -99,13 +99,33 @@ describe('Pre-Deployment Security, Privacy, Location & Workflow Regression Audit
     assert.ok(adminSrc.includes('getLiveAdminSupportTickets'), 'AdminSupport must query live support_tickets');
   });
 
-  it('6. Deployment configs preserve favicon.svg and target fleetwala.app origins', () => {
+  it('6. Deployment configs have single authoritative root vercel.json, valid SPA rewrite, and target fleetwala.app origins', () => {
     const rootVercel = readSrc('../../vercel.json');
-    const appVercel = readSrc('vercel.json');
-    const renderYaml = readSrc('../../render.yaml');
+    const nestedVercelPath = path.resolve(process.cwd(), 'vercel.json');
+    assert.equal(fs.existsSync(nestedVercelPath), false, 'Nested artifacts/fleetwala/vercel.json must not exist to avoid conflicting Vercel configs');
+    const parsed = JSON.parse(rootVercel);
+    assert.equal(parsed.buildCommand, 'pnpm --filter @workspace/fleetwala run build');
+    assert.equal(parsed.outputDirectory, 'artifacts/fleetwala/dist/public');
+    assert.equal(parsed.cleanUrls, false, 'cleanUrls must be false when rewrite destination is /index.html');
+    assert.equal(parsed.trailingSlash, false);
+    assert.ok(Array.isArray(parsed.rewrites) && parsed.rewrites.length >= 1);
+    const spaRewrite = parsed.rewrites[0];
+    assert.equal(spaRewrite.destination, '/index.html');
+    assert.ok(spaRewrite.source.includes('assets/'), 'SPA rewrite must exclude /assets/');
+    assert.ok(spaRewrite.source.includes('favicon\\.svg'), 'SPA rewrite must exclude favicon.svg');
+    assert.ok(spaRewrite.source.includes('robots\\.txt'), 'SPA rewrite must exclude robots.txt');
+    assert.ok(spaRewrite.source.includes('api/'), 'SPA rewrite must exclude /api/ backend paths');
+    assert.ok(spaRewrite.source.includes('[a-zA-Z0-9]+$'), 'SPA rewrite must exclude static asset file extensions');
 
-    assert.ok(rootVercel.includes('favicon.svg'));
-    assert.ok(appVercel.includes('favicon.svg'));
+    const rewriteRe = new RegExp(`^${spaRewrite.source}$`);
+    for (const appRoute of ['/', '/login', '/messages', '/employer/jobs', '/admin', '/auth/callback', '/jobs/00000000-0000-0000-0000-000000000001']) {
+      assert.equal(rewriteRe.test(appRoute), true, `Expected SPA rewrite to match route ${appRoute}`);
+    }
+    for (const staticOrApiPath of ['/assets/index-abc.js', '/nonexistent-asset-check.js', '/missing.css', '/favicon.svg', '/robots.txt', '/api/healthz', '/api']) {
+      assert.equal(rewriteRe.test(staticOrApiPath), false, `Expected SPA rewrite NOT to intercept ${staticOrApiPath}`);
+    }
+
+    const renderYaml = readSrc('../../render.yaml');
     assert.ok(renderYaml.includes('https://fleetwala.app'));
     assert.ok(renderYaml.includes('--frozen-lockfile'));
     assert.equal(renderYaml.includes('fleetwala.vercel.app'), false);

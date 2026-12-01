@@ -57,7 +57,7 @@ Verified directly from root [vercel.json](file:///d:/Downloads/Fleet-Wala-Builde
 | **Install Command** | `corepack pnpm install --frozen-lockfile` |
 | **Build Command** | `pnpm --filter @workspace/fleetwala run build` *(executes `vite build --config vite.config.ts`)* |
 | **Output Directory** | `artifacts/fleetwala/dist/public` |
-| **SPA Routing & Headers** | Configured in `vercel.json`: `cleanUrls: true`, `trailingSlash: false`, rewrite `/((?!assets/\|favicon.ico\|favicon.svg\|robots.txt).*)` $\to$ `/index.html`, immutable cache on `/assets/(.*)`, plus `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Strict-Transport-Security`, `Permissions-Policy`. |
+| **SPA Routing & Headers** | Configured in single authoritative root `vercel.json`: `cleanUrls: false`, `trailingSlash: false`, rewrite `/((?!api/\|api$\|assets/\|favicon\\.ico\|favicon\\.svg\|robots\\.txt\|.*\\.[a-zA-Z0-9]+$).*)` $\to$ `/index.html`, immutable cache on `/assets/(.*)`, plus `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Strict-Transport-Security`, `Permissions-Policy`. *(Removed conflicting nested `artifacts/fleetwala/vercel.json`.)* |
 | **API URL Config** | Set `VITE_API_URL=https://api.fleetwala.app` (or staging Render URL). Core auth/DB traffic flows directly via HTTPS to Supabase (`VITE_SUPABASE_URL`) with RLS enforcement. |
 | **Custom Domain** | `fleetwala.app` (Primary) and `www.fleetwala.app` (308 redirect to `https://fleetwala.app`) configured in Vercel $\to$ Settings $\to$ Domains. |
 
@@ -149,3 +149,4 @@ Public customer launch remains **NO-GO / BLOCKED** until every item below is com
 5. **Production Monitoring & Paid Server Tier:** Upgrade Render from `plan: free` to an always-on plan before customer traffic/webhooks, configure uptime alerting on `https://fleetwala.app` and `https://api.fleetwala.app/api/healthz`, and configure external log retention.
 6. **Payment Gateway Decision & Integration:** Either confirm an explicit free-beta promotional phase (`billing_settings.enabled = false`) OR obtain Razorpay/Cashfree merchant KYC, store secrets exclusively in Render, implement HMAC-SHA256 webhook verification with `payment_events.provider_event_id` idempotency, and run sandbox/live payment verification.
 7. **Final Live Online Security & E2E Check:** Re-verify TLS/DNS, security headers, CORS denial, Google OAuth across all 3 roles on `https://fleetwala.app`, and negative anonymous/cross-tenant RLS probes on the hosted production environment.
+
