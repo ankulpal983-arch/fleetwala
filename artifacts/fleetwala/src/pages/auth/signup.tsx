@@ -7,7 +7,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Wordmark, PilotChip } from '@/components/shell';
+import { Wordmark, PilotChip, LanguageSwitch } from '@/components/shell';
 import { cn } from '@/lib/utils';
 import { signUpWithEmail, signInWithOAuth, supabaseConfigured } from '@/lib/supabase';
 
@@ -15,7 +15,11 @@ type AccountType = 'worker' | 'employer';
 
 export function SignupPage() {
   const [, navigate] = useLocation();
-  const [role, setRole] = useState<AccountType>('worker');
+  const initialRole: AccountType =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('role') === 'employer'
+      ? 'employer'
+      : 'worker';
+  const [role, setRole] = useState<AccountType>(initialRole);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -98,6 +102,7 @@ export function SignupPage() {
           <Wordmark />
           <div className="flex items-center gap-3">
             <PilotChip />
+            <LanguageSwitch />
             <Link href="/login" className="text-xs font-semibold text-primary hover:underline">
               Sign in instead
             </Link>
@@ -114,12 +119,12 @@ export function SignupPage() {
                 Create your FleetWala account
               </h1>
               <p className="text-xs text-muted-foreground mt-1">
-                Select your account type to get started with verified logistics hiring.
+                What would you like to do? Choose your path below to get started.
               </p>
             </div>
 
             {/* Role Selection Cards */}
-            <div className="grid grid-cols-2 gap-3 mb-6" role="radiogroup" aria-label="Select account type">
+            <div className="grid grid-cols-2 gap-3 mb-6" role="radiogroup" aria-label="What would you like to do?">
               <button
                 type="button"
                 onClick={() => setRole('worker')}
@@ -137,9 +142,9 @@ export function SignupPage() {
                   </div>
                   {role === 'worker' && <span className="h-2 w-2 rounded-full bg-primary" />}
                 </div>
-                <h3 className="font-bold text-sm text-foreground">Worker / Partner</h3>
+                <h3 className="font-bold text-sm text-foreground">I want a delivery job.</h3>
                 <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                  Rider, Delivery, Warehouse, Hub Staff. 100% Free. Phone stays hidden.
+                  Rider, Picker, Packer, Dark Store &amp; Hub Staff. 100% Free. Phone stays hidden.
                 </p>
               </button>
 
@@ -160,9 +165,9 @@ export function SignupPage() {
                   </div>
                   {role === 'employer' && <span className="h-2 w-2 rounded-full bg-primary" />}
                 </div>
-                <h3 className="font-bold text-sm text-foreground">Employer / Recruiter</h3>
+                <h3 className="font-bold text-sm text-foreground">I want to hire delivery workers.</h3>
                 <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                  Logistics Company, DSP Partner, Agency. Post jobs and hire verified staff.
+                  Logistics Fleet, DSP, E-Commerce, Cloud Kitchen or Agency. Post delivery jobs cleanly.
                 </p>
               </button>
             </div>

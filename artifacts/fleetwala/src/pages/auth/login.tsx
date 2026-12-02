@@ -7,7 +7,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Wordmark, PilotChip } from '@/components/shell';
+import { Wordmark, PilotChip, LanguageSwitch } from '@/components/shell';
 import { signInWithEmail, signInWithOAuth, useSession, supabaseConfigured } from '@/lib/supabase';
 import { resolveUserRoleStatus } from '@/lib/repo';
 import heroImg from '@/assets/hero-street.webp';
@@ -83,6 +83,7 @@ export function LoginPage() {
           <Wordmark />
           <div className="flex items-center gap-3">
             <PilotChip />
+            <LanguageSwitch />
             <Link href="/" className="text-xs font-medium text-muted-foreground hover:text-foreground">
               Browse jobs
             </Link>
@@ -257,11 +258,28 @@ export function LoginPage() {
                 </Button>
               </form>
 
-              <div className="mt-6 border-t pt-4 text-center text-xs text-muted-foreground">
-                Don&apos;t have an account?{' '}
-                <Link href="/signup" className="font-semibold text-primary underline" data-testid="link-to-signup">
-                  Create an account
-                </Link>
+              <div className="mt-6 border-t pt-4 space-y-3">
+                <p className="text-center text-xs font-semibold text-foreground">
+                  New to FleetWala? What would you like to do?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Link
+                    href="/signup?role=worker"
+                    className="flex items-center justify-center rounded-lg border bg-background px-3 py-2 text-center text-xs font-semibold text-foreground hover:border-primary/40 hover:bg-primary/5"
+                    data-testid="link-to-signup"
+                  >
+                    I want a delivery job
+                  </Link>
+                  <Link
+                    href="/signup?role=employer"
+                    className="flex items-center justify-center rounded-lg border bg-background px-3 py-2 text-center text-xs font-semibold text-foreground hover:border-primary/40 hover:bg-primary/5"
+                  >
+                    I want to hire workers
+                  </Link>
+                </div>
+                <p className="text-center text-[11px] text-muted-foreground">
+                  Phone OTP via MSG91 is disabled pre-launch; sign in safely with Google, GitHub, or email.
+                </p>
               </div>
             </div>
           </div>

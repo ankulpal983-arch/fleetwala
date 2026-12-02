@@ -4,7 +4,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Bell, CheckCheck, ClipboardList, EyeOff, Eye, Lock, MessageSquare, RotateCcw, Send, ShieldAlert, Check, LogOut, Trash2, UserRound } from 'lucide-react';
+import {
+  Bell, CalendarClock, Check, CheckCheck, ClipboardList, Download, Eye, EyeOff,
+  Flag, Lock, LogOut, MessageSquare, RotateCcw, Search, Send, ShieldAlert,
+  ShieldCheck, Trash2, UserRound,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -14,131 +18,308 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { EmptyState, Meter, Monogram, PageHeader, SampleTag, StatusPill } from '@/components/common';
-import { CITIES, CITY_NAMES, EXPERIENCE, VEHICLES } from '@/lib/fixtures';
-import { profileProgress, STORAGE_KEY, usePilot } from '@/lib/store';
+import { EmptyState, Meter, Monogram, PageHeader, StatusPill } from '@/components/common';
+import { EXPERIENCE, VEHICLES } from '@/lib/fixtures';
+import { ALL_CITIES, getLocalitiesForCity, getStateForCity } from '@/lib/locations';
+import { DELIVERY_CATEGORIES, EMPLOYMENT_TYPES, deliveryCategoryLabel } from '@/lib/taxonomy';
+import { profileProgress, usePilot } from '@/lib/store';
 import { ago, istStamp } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import type { AppStatus, Application, Notice, Thread, WorkerProfile } from '@/lib/types';
+import type { AppStatus, Application, Interview, Notice, Thread, WorkerProfile } from '@/lib/types';
 import { liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import {
-  getLiveWorkerProfile, saveLiveWorkerProfile, getLiveApplications,
-  setLiveApplicationStatus, setLiveWorkerDiscoverability,
-  getLiveNotifications, markLiveNotificationRead, getLiveConversations,
-  sendLiveMessage, getLiveWorkerInvitations, respondToLiveCandidateInvitation,
-  submitLiveSupportTicket, type LiveCandidateInvitation
+  getLiveApplications, getLiveConversations, getLiveNotifications,
+  getLiveWorkerInterviews, getLiveWorkerInvitations, getLiveWorkerProfile,
+  markAllLiveNotificationsRead, markLiveNotificationRead,
+  respondToLiveCandidateInvitation, respondToLiveInterview,
+  saveLiveWorkerProfileV2, sendLiveMessage, setLiveApplicationStatus,
+  setLiveWorkerDiscoverability, submitLiveSafetyReport,
+  submitLiveSupportTicket, submitLiveWorkerAccountRequest,
 } from '@/lib/repo';
 
-const FLOW: AppStatus[] = ['applied', 'viewed', 'shortlisted', 'hired'];
+const STAGE_ORDER: AppStatus[] = ['applied', 'viewed', 'shortlisted', 'interview_scheduled', 'selected', 'hired', 'joined'];
+
+function StageTimeline({ status }: { status: AppStatus }) {
+  if (status === 'rejected' || status === 'withdrawn') {
+    return (
+      <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+        <StatusPill status={status} />
+        <span>Closed in pipeline</span>
+      </div>
+    );
+  }
+  const activeIdx = Math.max(0, STAGE_ORDER.indexOf(status));
+  return (
+    <div className="mt-3 space-y-1">
+      <div className="grid grid-cols-7 gap-1">
+        {STAGE_ORDER.map((st, idx) => (
+          <div
+            key={st}
+            title={st.replace('_', ' ')}
+            className={cn(
+              'h-1.5 rounded-full transition-colors',
+              idx <= activeIdx ? 'bg-primary' : 'bg-muted'
+            )}
+          />
+        ))}
+      </div>
+      <div className="flex justify-between text-[10px] text-muted-foreground">
+        <span>Applied</span>
+        <span className="font-semibold text-primary capitalize">{status.replace('_', ' ')}</span>
+        <span>Joined</span>
+      </div>
+    </div>
+  );
+}
+
+function InterviewCards({ interviews, onRespond }: { interviews: Interview[]; onRespond: () => void }) {
+  const { toast } = useToast();
+  const [noteOpenId, setNoteOpenId] = useState<string | null>(null);
+  const [noteAction, setNoteAction] = useState<'reschedule' | 'decline'>('reschedule');
+  const [noteText, setNoteText] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const act = async (id: string, action: 'accept' | 'decline' | 'reschedule', note?: string) => {
+    setBusyId(id);
+    const res = await respondToLiveInterview(id, action, note);
+    setBusyId(null);
+    if (!res.ok) {
+      toast({ title: 'Could not update interview', description: res.error, variant: 'destructive' });
+      return;
+    }
+    toast({
+      title: action === 'accept' ? 'Interview confirmed' : action === 'reschedule' ? 'Reschedule requested' : 'Interview declined',
+    });
+    setNoteOpenId(null);
+    setNoteText('');
+    onRespond();
+  };
+
+  if (interviews.length === 0) {
+    return (
+      <EmptyState
+        icon={CalendarClock}
+        title="No interviews scheduled yet"
+        body="When an employer schedules a call, video, or hub walk-in interview, you can accept or reschedule it here."
+      />
+    );
+  }
+
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      {interviews.map((iv) => (
+        <article key={iv.id} className="rounded-xl border bg-card p-4 shadow-xs" data-testid={`row-interview-${iv.id}`}>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="font-bold text-sm">{iv.job_title || 'Delivery Interview'}</p>
+              <p className="text-xs text-muted-foreground">{iv.company || 'Verified Employer'}</p>
+            </div>
+            <StatusPill status={iv.status} />
+          </div>
+
+          <dl className="mt-3 space-y-1 rounded-lg bg-muted/40 p-3 text-xs">
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">When (IST)</dt>
+              <dd className="font-semibold">{istStamp(iv.scheduled_at)}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">Mode</dt>
+              <dd className="font-semibold capitalize">{iv.interview_mode.replace('_', ' ')}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Details / Hub</dt>
+              <dd className="font-medium mt-0.5">{iv.location_or_details}</dd>
+            </div>
+            {iv.interviewer_name && (
+              <div className="flex justify-between gap-2">
+                <dt className="text-muted-foreground">Interviewer</dt>
+                <dd className="font-medium">{iv.interviewer_name}</dd>
+              </div>
+            )}
+          </dl>
+
+          {iv.employer_note && (
+            <p className="mt-2 text-xs text-muted-foreground">Note: {iv.employer_note}</p>
+          )}
+
+          {(iv.status === 'scheduled' || iv.status === 'rescheduled') && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                disabled={busyId === iv.id}
+                onClick={() => act(iv.id, 'accept')}
+                className="text-xs"
+              >
+                Accept Slot
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busyId === iv.id}
+                onClick={() => { setNoteOpenId(iv.id); setNoteAction('reschedule'); }}
+                className="text-xs"
+              >
+                Request Reschedule
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyId === iv.id}
+                onClick={() => { setNoteOpenId(iv.id); setNoteAction('decline'); }}
+                className="text-xs text-destructive"
+              >
+                Decline
+              </Button>
+            </div>
+          )}
+        </article>
+      ))}
+
+      <Dialog open={Boolean(noteOpenId)} onOpenChange={(o) => !o && setNoteOpenId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{noteAction === 'reschedule' ? 'Request Interview Reschedule' : 'Decline Interview'}</DialogTitle>
+            <DialogDescription>Add your preferred slot or brief reason for the recruiter.</DialogDescription>
+          </DialogHeader>
+          <Textarea
+            rows={3}
+            value={noteText}
+            onChange={(e) => setNoteText(e.target.value)}
+            placeholder={noteAction === 'reschedule' ? 'e.g. Available tomorrow after 2 PM IST' : 'Optional note...'}
+          />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setNoteOpenId(null)}>Cancel</Button>
+            <Button
+              variant={noteAction === 'decline' ? 'destructive' : 'default'}
+              onClick={() => noteOpenId && act(noteOpenId, noteAction, noteText.trim() || undefined)}
+            >
+              Confirm
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
 
 export function Applications() {
   const { state, actions } = usePilot();
-  const { session } = useSession();
+  const { session, user } = useSession();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [tab, setTab] = useState<'active' | 'invitations' | 'closed'>('active');
-  const [liveInvs, setLiveInvs] = useState<LiveCandidateInvitation[]>([]);
-  const uid = session?.user?.id ?? null;
+  const [tab, setTab] = useState<'active' | 'interviews' | 'invitations' | 'closed'>('active');
+  const activeLive = liveMode && Boolean(session && user?.id);
+  const uid = user?.id ?? null;
 
   const { data: liveApps } = useQuery({
     queryKey: ['worker-applications', uid],
-    enabled: Boolean(liveMode && uid),
+    enabled: activeLive,
     queryFn: () => getLiveApplications(),
     staleTime: 30_000,
   });
 
-  const refreshInvs = () => {
-    if (liveMode && session) {
-      getLiveWorkerInvitations().then(setLiveInvs);
-    }
-  };
+  const { data: liveJobsData } = useQuery({
+    queryKey: ['live-jobs'],
+    enabled: liveMode,
+    queryFn: () => import('@/lib/repo').then((m) => m.getLiveJobs()),
+    staleTime: 30_000,
+  });
 
-  useEffect(() => {
-    refreshInvs();
-  }, [session]);
+  const { data: liveInvitations = [] } = useQuery({
+    queryKey: ['worker-invitations', uid],
+    enabled: activeLive,
+    queryFn: () => getLiveWorkerInvitations(),
+    staleTime: 30_000,
+  });
 
-  const handleRespondInvite = async (invitationId: string, accept: boolean) => {
+  const { data: liveInterviews = [] } = useQuery({
+    queryKey: ['worker-interviews', uid],
+    enabled: activeLive,
+    queryFn: () => getLiveWorkerInterviews(),
+    staleTime: 30_000,
+  });
+
+  const appsSource = activeLive ? (liveApps ?? []) : state.applications;
+  const jobsPool = liveMode ? (liveJobsData ?? []) : state.jobs;
+
+  const list = appsSource.filter((a) =>
+    tab === 'active' ? a.status !== 'withdrawn' && a.status !== 'rejected' : a.status === 'withdrawn' || a.status === 'rejected'
+  );
+  const openCount = appsSource.filter((a) => a.status !== 'withdrawn' && a.status !== 'rejected').length;
+  const closedCount = appsSource.length - openCount;
+  const pendingInvites = liveInvitations.filter((inv) => inv.status === 'pending').length;
+
+  const handleInviteResponse = async (invitationId: string, accept: boolean) => {
     const res = await respondToLiveCandidateInvitation(invitationId, accept);
     if (!res.ok) {
-      toast({ title: 'Error', description: res.error, variant: 'destructive' });
+      toast({ title: 'Could not update invitation', description: res.error, variant: 'destructive' });
       return;
     }
+    queryClient.invalidateQueries({ queryKey: ['worker-invitations', uid] });
+    queryClient.invalidateQueries({ queryKey: ['worker-applications', uid] });
     toast({
-      title: accept ? 'Invitation Accepted' : 'Invitation Declined',
-      description: accept ? 'The employer has been notified and can now message you.' : 'The invitation has been closed.',
+      title: accept ? 'Invitation accepted' : 'Invitation declined',
+      description: accept ? 'A direct conversation is now open in Messages.' : 'Recruiter cannot contact you for this role.',
     });
-    refreshInvs();
   };
 
-  const appsSource: Application[] = liveMode && session ? (liveApps ?? []) : state.applications.filter((a) => a.candidate_id === 'me');
-  const list = appsSource
-    .filter((a) => (tab === 'active' ? ['applied', 'viewed', 'shortlisted'].includes(a.status) : ['hired', 'rejected', 'withdrawn'].includes(a.status)))
-    .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
-
   return (
-    <div className="mx-auto max-w-4xl">
-      <PageHeader eyebrow="Worker" title="Applications" description="Every step, timestamped in IST. Employers only see what you chose to share." />
-      <Tabs value={tab} onValueChange={(v) => setTab(v as 'active' | 'invitations' | 'closed')} className="mb-5">
-        <TabsList>
-          <TabsTrigger value="active" data-testid="tab-active">In progress</TabsTrigger>
-          <TabsTrigger value="invitations" data-testid="tab-invitations">
-            Hiring Invitations {liveInvs.filter((i) => i.status === 'pending').length > 0 && `(${liveInvs.filter((i) => i.status === 'pending').length})`}
-          </TabsTrigger>
-          <TabsTrigger value="closed" data-testid="tab-closed">Closed</TabsTrigger>
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Worker"
+        title="Applications & Interviews"
+        description="Track every application across our 7 hiring stages: Applied, Viewed, Shortlisted, Interview Scheduled, Selected, Hired & Joined."
+      />
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
+        <TabsList className="flex-wrap h-auto">
+          <TabsTrigger value="active" data-testid="tab-active">Active ({openCount})</TabsTrigger>
+          <TabsTrigger value="interviews" data-testid="tab-interviews">Interviews ({liveInterviews.length})</TabsTrigger>
+          <TabsTrigger value="invitations" data-testid="tab-invitations">Invitations ({pendingInvites})</TabsTrigger>
+          <TabsTrigger value="closed" data-testid="tab-closed">Closed ({closedCount})</TabsTrigger>
         </TabsList>
       </Tabs>
 
-      {tab === 'invitations' ? (
-        liveInvs.length === 0 ? (
+      {tab === 'interviews' ? (
+        <InterviewCards
+          interviews={liveInterviews}
+          onRespond={() => queryClient.invalidateQueries({ queryKey: ['worker-interviews', uid] })}
+        />
+      ) : tab === 'invitations' ? (
+        liveInvitations.length === 0 ? (
           <EmptyState
-            icon={ClipboardList}
-            title="No invitations yet"
-            body="When verified employers search for candidates in your area, their hiring invitations will appear here."
-            action={<Link href="/" className="font-semibold text-primary underline">Find local jobs</Link>}
+            icon={MessageSquare}
+            title="No employer invitations yet"
+            body="When discoverability is ON and a verified employer invites you to apply, it appears here with consent controls."
           />
         ) : (
-          <div className="space-y-4">
-            {liveInvs.map((inv) => (
-              <article key={inv.id} className="rise rounded-xl border bg-card p-5" data-testid={`card-invitation-${inv.id}`}>
-                <div className="flex items-start justify-between gap-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            {liveInvitations.map((inv) => (
+              <article key={inv.id} className="rounded-xl border bg-card p-4" data-testid={`row-invitation-${inv.id}`}>
+                <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="text-xs font-semibold text-primary uppercase tracking-wider">{inv.employer_name}</span>
-                    <h3 className="font-display text-lg font-bold mt-0.5">{inv.job_title}</h3>
-                    <p className="mt-2 text-xs text-muted-foreground leading-relaxed bg-muted/50 p-2.5 rounded-lg border">
-                      "{inv.message || 'We would like to invite you to discuss our active delivery partner role.'}"
-                    </p>
+                    <p className="font-bold text-sm">{inv.job_title}</p>
+                    <p className="text-xs text-muted-foreground">{inv.employer_name}</p>
                   </div>
-                  <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize',
-                    inv.status === 'accepted' ? 'bg-emerald-500/10 text-emerald-600' :
-                    inv.status === 'declined' ? 'bg-destructive/10 text-destructive' :
-                    'bg-primary/10 text-primary'
-                  )}>
-                    {inv.status}
-                  </span>
+                  <StatusPill status={inv.status === 'accepted' ? 'shortlisted' : inv.status === 'declined' ? 'rejected' : 'applied'} />
                 </div>
+                {inv.message && <p className="mt-2 rounded-lg bg-muted/50 p-2.5 text-xs">{inv.message}</p>}
                 {inv.status === 'pending' && (
-                  <div className="mt-4 flex justify-end gap-2 border-t pt-3">
-                    <Button size="sm" variant="outline" onClick={() => handleRespondInvite(inv.id, false)} data-testid={`button-decline-invite-${inv.id}`}>
+                  <div className="mt-3 flex gap-2">
+                    <Button size="sm" onClick={() => handleInviteResponse(inv.id, true)} data-testid={`button-accept-invite-${inv.id}`}>
+                      Accept &amp; Chat
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => handleInviteResponse(inv.id, false)} data-testid={`button-decline-invite-${inv.id}`}>
                       Decline
                     </Button>
-                    <Button size="sm" onClick={() => handleRespondInvite(inv.id, true)} data-testid={`button-accept-invite-${inv.id}`}>
-                      Accept Invitation
-                    </Button>
-                  </div>
-                )}
-                {inv.status === 'accepted' && (
-                  <div className="mt-4 flex items-center justify-between border-t pt-3">
-                    <p className="text-xs text-emerald-600 font-medium">Invitation accepted · Hiring chat is active</p>
-                    <Link href="/messages">
-                      <Button size="sm" variant="secondary" data-testid={`button-open-chat-inv-${inv.id}`}>
-                        <MessageSquare className="mr-1.5 h-3.5 w-3.5" />
-                        Open Chat
-                      </Button>
-                    </Link>
                   </div>
                 )}
               </article>
@@ -146,53 +327,49 @@ export function Applications() {
           </div>
         )
       ) : list.length === 0 ? (
-        <EmptyState icon={ClipboardList} title={tab === 'active' ? 'No active applications' : 'Nothing closed yet'} body="Apply to a job and its progress shows up here." action={<Link href="/" className="font-semibold text-primary underline">Find jobs</Link>} />
+        <EmptyState
+          icon={ClipboardList}
+          title={tab === 'active' ? 'No active applications yet' : 'No closed applications'}
+          body="Browse verified delivery openings near your hub and apply in one tap."
+          action={<Link href="/jobs" className="font-semibold text-primary underline">Browse delivery jobs</Link>}
+        />
       ) : (
-        <div className="space-y-4">
-          {list.map((a, i) => {
-            const job = state.jobs.find((j) => j.id === a.job_id);
-            const jobTitle = job?.title || a.job_title || 'Logistics Role';
-            const companyName = job?.company || a.company || 'Verified Logistics Partner';
-            const areaLabel = job?.area || a.area || '';
-            const reached = (a.history || []).map((h: { status: AppStatus; at: string }) => h.status);
-            const ended = ['rejected', 'withdrawn'].includes(a.status);
-            const lastEventAt = a.history?.length ? a.history[a.history.length - 1].at : a.created_at;
+        <div className="grid gap-3 md:grid-cols-2">
+          {list.map((a: Application) => {
+            const j = jobsPool.find((x) => x.id === a.job_id);
+            const title = a.job_title || j?.title || 'Delivery role';
+            const companyName = a.company || j?.company || 'Verified employer';
+            const areaCity = a.area || j?.area ? `${a.area || j?.area}, ${a.city || j?.city || ''}` : 'Local hub';
             return (
-              <article key={a.id} className="rise rounded-xl border bg-card p-4 md:p-5" style={{ animationDelay: `${i * 50}ms` }} data-testid={`card-application-${a.id}`}>
+              <article key={a.id} className="rounded-xl border bg-card p-4 shadow-xs" data-testid={`row-application-${a.id}`}>
                 <div className="flex items-start gap-3">
                   <Monogram name={companyName} size="sm" />
                   <div className="min-w-0 flex-1">
-                    <Link href={`/jobs/${a.job_id}`} className="font-display text-lg font-bold hover:underline">{jobTitle}</Link>
-                    <p className="text-sm text-muted-foreground">{companyName}{areaLabel ? ` · ${areaLabel}` : ''} <SampleTag className="ml-1" /></p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Link href={`/jobs/${a.job_id}`} className="font-bold hover:underline truncate">{title}</Link>
+                      <StatusPill status={a.status} />
+                    </div>
+                    <p className="text-xs text-muted-foreground">{companyName} · {areaCity} · Applied {ago(a.created_at)}</p>
+                    <StageTimeline status={a.status} />
                   </div>
-                  <StatusPill status={a.status} testId={`status-application-${a.id}`} />
                 </div>
-                <ol className="mt-5 grid grid-cols-4 gap-1" aria-label="Application timeline">
-                  {FLOW.map((s) => {
-                    const h = (a.history || []).find((x: { status: AppStatus; at: string }) => x.status === s);
-                    const done = reached.includes(s);
-                    return (
-                      <li key={s} className="relative">
-                        <div className={cn('h-1.5 rounded-full', done ? 'bg-primary' : 'bg-muted')} />
-                        <p className={cn('mt-2 text-xs font-semibold capitalize', !done && 'text-muted-foreground')}>{s}</p>
-                        <p className="font-mono text-[10px] text-muted-foreground">{h ? istStamp(h.at) : '—'}</p>
-                      </li>
-                    );
-                  })}
-                </ol>
-                {ended && (
-                  <p className="mt-3 rounded-md bg-muted px-3 py-2 text-xs">
-                    {a.status === 'withdrawn' ? 'You withdrew' : 'Not selected this time'} · {istStamp(lastEventAt)} IST
-                  </p>
-                )}
-                {!ended && a.status !== 'hired' && (
-                  <div className="mt-4 flex justify-end">
+
+                {a.status !== 'withdrawn' && a.status !== 'rejected' && a.status !== 'joined' && (
+                  <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t pt-2.5">
+                    {['shortlisted', 'interview_scheduled', 'selected', 'hired'].includes(a.status) && (
+                      <Link href="/messages" className="text-xs font-semibold text-primary underline">Open chat</Link>
+                    )}
                     <AlertDialog>
-                      <AlertDialogTrigger asChild><Button variant="ghost" size="sm" data-testid={`button-withdraw-${a.id}`}>Withdraw</Button></AlertDialogTrigger>
+                      <AlertDialogTrigger asChild>
+                        <Button variant="ghost" size="sm" className="h-7 text-xs" data-testid={`button-withdraw-${a.id}`}>Withdraw</Button>
+                      </AlertDialogTrigger>
                       <AlertDialogContent>
-                        <AlertDialogHeader><AlertDialogTitle>Withdraw this application?</AlertDialogTitle>
-                          <AlertDialogDescription>{companyName} will see it as withdrawn. You can apply again later while the job is open.</AlertDialogDescription></AlertDialogHeader>
-                        <AlertDialogFooter><AlertDialogCancel>Keep it</AlertDialogCancel>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Withdraw this application?</AlertDialogTitle>
+                          <AlertDialogDescription>{companyName} will see it as withdrawn.</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Keep it</AlertDialogCancel>
                           <AlertDialogAction
                             onClick={async () => {
                               if (liveMode && session) {
@@ -211,7 +388,8 @@ export function Applications() {
                             data-testid="button-confirm-withdraw"
                           >
                             Withdraw
-                          </AlertDialogAction></AlertDialogFooter>
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>
                   </div>
@@ -225,12 +403,46 @@ export function Applications() {
   );
 }
 
+export function Interviews() {
+  const { session, user } = useSession();
+  const queryClient = useQueryClient();
+  const uid = user?.id ?? null;
+  const activeLive = liveMode && Boolean(session && uid);
+
+  const { data: liveInterviews = [] } = useQuery({
+    queryKey: ['worker-interviews', uid],
+    enabled: activeLive,
+    queryFn: () => getLiveWorkerInterviews(),
+    staleTime: 30_000,
+  });
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        eyebrow="Worker"
+        title="Scheduled Interviews"
+        description="Confirm, reschedule, or decline interviews scheduled by hiring managers."
+      />
+      <InterviewCards
+        interviews={liveInterviews}
+        onRespond={() => queryClient.invalidateQueries({ queryKey: ['worker-interviews', uid] })}
+      />
+    </div>
+  );
+}
+
 export function Messages() {
   const { state, actions } = usePilot();
   const { session } = useSession();
+  const { toast } = useToast();
   const [liveThreads, setLiveThreads] = useState<Thread[] | null>(null);
   const [activeId, setActiveId] = useState('');
+  const [threadSearch, setThreadSearch] = useState('');
   const [text, setText] = useState('');
+  const [sendFailed, setSendFailed] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('fee_asked');
+  const [reportDetails, setReportDetails] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
 
   const refreshThreads = () => {
@@ -246,85 +458,180 @@ export function Messages() {
 
   useEffect(() => {
     refreshThreads();
-    const timer = setInterval(refreshThreads, 4000);
+    const timer = setInterval(refreshThreads, 5000);
     return () => clearInterval(timer);
   }, [session]);
 
-  const threadsSource = (liveMode && session) ? (liveThreads ?? []) : state.threads;
+  const threadsSource = useMemo(() => {
+    const base = (liveMode && session) ? (liveThreads ?? []) : state.threads;
+    const needle = threadSearch.trim().toLowerCase();
+    if (!needle) return base;
+    return base.filter((t) => `${t.participant} ${t.job_title ?? ''}`.toLowerCase().includes(needle));
+  }, [liveThreads, state.threads, session, threadSearch]);
+
   const currentActiveId = activeId || (threadsSource[0]?.id ?? '');
   const thread = threadsSource.find((t) => t.id === currentActiveId);
   const count = thread?.messages.length ?? 0;
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [count]);
 
-  const send = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const t = text.trim();
-    if (!t || !thread) return;
+  const send = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const msgText = text.trim();
+    if (!msgText || !thread) return;
+    setSendFailed(false);
 
     if (liveMode && session) {
-      const res = await sendLiveMessage(thread.id, t.slice(0, 600));
+      const res = await sendLiveMessage(thread.id, msgText.slice(0, 600));
       if (res.ok) {
         setText('');
         refreshThreads();
+      } else {
+        setSendFailed(true);
+        toast({ title: 'Message failed to send', description: res.error, variant: 'destructive' });
       }
       return;
     }
 
-    actions.sendMessage(thread.id, t.slice(0, 600));
+    actions.sendMessage(thread.id, msgText.slice(0, 600));
     setText('');
+  };
+
+  const submitChatReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!thread || reportDetails.trim().length < 10) return;
+    const res = await submitLiveSafetyReport({
+      reportKind: 'message',
+      jobId: thread.job_id || undefined,
+      reasonCode: reportReason,
+      details: `[Thread ${thread.id} / ${thread.participant}] ${reportDetails.trim()}`,
+    });
+    if (res.ok) {
+      setReportOpen(false);
+      setReportDetails('');
+      toast({ title: 'Report recorded', description: 'Moderators will review this conversation urgently.' });
+    } else {
+      toast({ title: 'Could not submit report', description: res.error, variant: 'destructive' });
+    }
   };
 
   return (
     <div>
-      <PageHeader eyebrow="Worker" title="Messages" description="Text-only chat opens after an employer shortlists you or an invitation is accepted. Phone numbers stay hidden." />
-      {threadsSource.length === 0 ? (
-        <EmptyState icon={MessageSquare} title="No conversations yet" body="When an employer shortlists your application or you accept a hiring invitation, a chat appears here." />
+      <PageHeader eyebrow="Worker" title="Messages" description="In-app chat opens after shortlisting or accepted invite. Phone numbers remain protected." />
+      {threadsSource.length === 0 && !threadSearch ? (
+        <EmptyState icon={MessageSquare} title="No conversations yet" body="When an employer shortlists your application or schedules an interview, chat opens here." />
       ) : (
-        <div className="grid overflow-hidden rounded-2xl border bg-card md:h-[560px] md:grid-cols-[280px_1fr]">
-          <ul className="border-b md:border-b-0 md:border-r">
-            {threadsSource.map((t) => {
-              const last = t.messages[t.messages.length - 1];
-              const displayName = t.participant.startsWith('Hiring Team') ? t.participant : `Hiring Team — ${t.participant}`;
-              return (
-                <li key={t.id}>
-                  <button onClick={() => setActiveId(t.id)} className={cn('flex w-full gap-3 p-4 text-left transition-colors', t.id === currentActiveId ? 'bg-plate/20' : 'hover:bg-muted')} data-testid={`button-thread-${t.id}`}>
-                    <Monogram name={t.participant} size="sm" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold">{displayName}</span>
-                      {t.job_title && <span className="block truncate text-xs text-primary font-medium">{t.job_title}</span>}
-                      <span className="block truncate text-xs text-muted-foreground">{last?.text || 'Conversation opened'}</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+        <div className="grid overflow-hidden rounded-2xl border bg-card md:h-[580px] md:grid-cols-[290px_1fr]">
+          <div className="border-b md:border-b-0 md:border-r flex flex-col">
+            <div className="p-2.5 border-b">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={threadSearch}
+                  onChange={(e) => setThreadSearch(e.target.value)}
+                  placeholder="Search conversations..."
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+            </div>
+            <ul className="overflow-y-auto flex-1">
+              {threadsSource.map((t) => {
+                const last = t.messages[t.messages.length - 1];
+                const displayName = t.participant.startsWith('Hiring Team') ? t.participant : `Hiring Team — ${t.participant}`;
+                return (
+                  <li key={t.id}>
+                    <button
+                      onClick={() => setActiveId(t.id)}
+                      className={cn('flex w-full gap-3 p-3.5 text-left transition-colors border-b last:border-b-0', t.id === currentActiveId ? 'bg-primary/8' : 'hover:bg-muted')}
+                      data-testid={`button-thread-${t.id}`}
+                    >
+                      <Monogram name={t.participant} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold">{displayName}</span>
+                        {t.job_title && <span className="block truncate text-[11px] text-primary font-medium">{t.job_title}</span>}
+                        <span className="block truncate text-[11px] text-muted-foreground">{last?.text || 'Conversation opened'}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
           {thread && (
             <div className="flex min-h-[420px] flex-col">
-              <div className="border-b px-4 py-3">
-                <p className="font-semibold">{thread.participant.startsWith('Hiring Team') ? thread.participant : `Hiring Team — ${thread.participant}`}</p>
-                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {thread.job_title ? `Opening: ${thread.job_title} · ` : ''}{!(liveMode && session) && <SampleTag />}{thread.role} · phone numbers stay hidden
-                </p>
+              <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm truncate">{thread.participant.startsWith('Hiring Team') ? thread.participant : `Hiring Team — ${thread.participant}`}</p>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {thread.job_title ? `${thread.job_title} · ` : ''}{thread.role} · Phone numbers protected
+                  </p>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => setReportOpen(true)} className="text-xs text-muted-foreground hover:text-destructive shrink-0">
+                  <Flag className="mr-1 h-3.5 w-3.5" /> Report
+                </Button>
               </div>
               <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
                 {thread.messages.map((m) => (
                   <div key={m.id} className={cn('flex', m.from === 'me' && 'justify-end')}>
                     <div className={cn('max-w-[78%] rounded-2xl px-3.5 py-2 text-sm', m.from === 'me' ? 'rounded-br-sm bg-primary text-primary-foreground' : 'rounded-bl-sm bg-muted')}>
-                      {m.text}<span className={cn('mt-1 block font-mono text-[10px]', m.from === 'me' ? 'text-primary-foreground/60' : 'text-muted-foreground')}>{istStamp(m.at)}</span>
+                      {m.text}
+                      <span className={cn('mt-1 block font-mono text-[10px]', m.from === 'me' ? 'text-primary-foreground/65' : 'text-muted-foreground')}>{istStamp(m.at)}</span>
                     </div>
                   </div>
                 ))}
                 <div ref={endRef} />
               </div>
-              <form onSubmit={send} className="flex gap-2 border-t p-3">
-                <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message (text only)" aria-label="Message" maxLength={600} data-testid="input-message" />
+              <form onSubmit={send} className="flex items-center gap-2 border-t p-3">
+                <Input
+                  value={text}
+                  onChange={(e) => { setText(e.target.value); setSendFailed(false); }}
+                  placeholder="Type a message (never share phone, OTP, or fee payments)"
+                  aria-label="Message"
+                  maxLength={600}
+                  data-testid="input-message"
+                />
+                {sendFailed && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => send()}>
+                    <RotateCcw className="h-3.5 w-3.5 mr-1" /> Retry
+                  </Button>
+                )}
                 <Button type="submit" disabled={!text.trim()} aria-label="Send" data-testid="button-send"><Send className="h-4 w-4" /></Button>
               </form>
             </div>
           )}
         </div>
       )}
+
+      <Dialog open={reportOpen} onOpenChange={setReportOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Report Employer or Chat Message</DialogTitle>
+            <DialogDescription>Immediately alerts Trust &amp; Safety if a recruiter asked for money, documents, or harassed you.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submitChatReport} className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <Label>Reason</Label>
+              <Select value={reportReason} onValueChange={setReportReason}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="fee_asked">Asked for deposit / registration fee</SelectItem>
+                  <SelectItem value="harassment">Abuse / inappropriate behaviour</SelectItem>
+                  <SelectItem value="fake_job">Fake / scam job offer</SelectItem>
+                  <SelectItem value="other">Other concern</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>What happened? (min 10 characters)</Label>
+              <Textarea rows={3} value={reportDetails} onChange={(e) => setReportDetails(e.target.value)} required />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setReportOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="destructive" disabled={reportDetails.trim().length < 10}>Submit Report</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -360,8 +667,7 @@ export function Notifications() {
 
   const handleMarkAll = async () => {
     if (liveMode && session) {
-      const unreadList = noticesSource.filter((n) => !n.read);
-      await Promise.all(unreadList.map((n) => markLiveNotificationRead(n.id)));
+      await markAllLiveNotificationsRead();
       refreshNotices();
       return;
     }
@@ -370,23 +676,31 @@ export function Notifications() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader eyebrow="Worker" title="Notifications" description={`${unread} unread`}
-        actions={<Button variant="outline" size="sm" onClick={handleMarkAll} disabled={unread === 0} data-testid="button-mark-all"><CheckCheck className="mr-1.5 h-4 w-4" />Mark all read</Button>} />
+      <PageHeader
+        eyebrow="Worker"
+        title="Notifications"
+        description={`${unread} unread`}
+        actions={
+          <Button variant="outline" size="sm" onClick={handleMarkAll} disabled={unread === 0} data-testid="button-mark-all">
+            <CheckCheck className="mr-1.5 h-4 w-4" /> Mark all read
+          </Button>
+        }
+      />
       {noticesSource.length === 0 ? (
-        <EmptyState icon={Bell} title="All quiet" body="Updates on your applications, reviews, and new messages will land here." />
+        <EmptyState icon={Bell} title="All caught up" body="Application stage changes, interview schedules, and recruiter messages land here." />
       ) : (
         <ul className="divide-y overflow-hidden rounded-xl border bg-card">
           {noticesSource.map((n) => (
-            <li key={n.id} className={cn('flex items-start gap-3 p-4', !n.read && 'bg-plate/10')} data-testid={`row-notification-${n.id}`}>
-              <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', n.read ? 'bg-muted' : 'bg-chart-4')} />
+            <li key={n.id} className={cn('flex items-start gap-3 p-4', !n.read && 'bg-primary/5')} data-testid={`row-notification-${n.id}`}>
+              <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', n.read ? 'bg-muted' : 'bg-primary')} />
               <div className="flex-1">
-                <p className="font-semibold">{n.title}</p>
-                <p className="text-sm text-muted-foreground">{n.body}</p>
+                <p className="font-semibold text-sm">{n.title}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{n.body}</p>
                 <p className="mt-1 font-mono text-[10px] text-muted-foreground">{ago(n.at)}</p>
               </div>
               <div className="flex flex-col items-end gap-1">
-                {n.href && <Link href={n.href} onClick={() => handleMarkRead(n.id)} className="text-sm font-medium text-primary underline">Open</Link>}
-                {!n.read && <button onClick={() => handleMarkRead(n.id)} className="text-xs text-muted-foreground hover:underline" data-testid={`button-read-${n.id}`}>Mark read</button>}
+                {n.href && <Link href={n.href} onClick={() => handleMarkRead(n.id)} className="text-xs font-semibold text-primary underline">Open</Link>}
+                {!n.read && <button onClick={() => handleMarkRead(n.id)} className="text-[11px] text-muted-foreground hover:underline" data-testid={`button-read-${n.id}`}>Mark read</button>}
               </div>
             </li>
           ))}
@@ -397,142 +711,260 @@ export function Notifications() {
 }
 
 const profileSchema = z.object({
-  first_name: z.string().trim().min(2, 'At least 2 letters').max(30).regex(/^[A-Za-z\s.'-]+$/, 'First name only, letters'),
+  first_name: z.string().trim().min(2, 'At least 2 letters').max(30).regex(/^[A-Za-z\s.'-]+$/, 'Letters only'),
   city: z.string().min(1, 'Choose a city'),
   area: z.string().min(1, 'Choose an area'),
   experience: z.string().min(1, 'Choose experience'),
   vehicle: z.string().min(1, 'Choose vehicle'),
   own_vehicle: z.boolean(),
+  has_driving_licence: z.boolean(),
   available: z.boolean(),
   discoverable: z.boolean(),
+  employment_preference: z.string().optional(),
+  shift_preference: z.string().optional(),
+  joining_availability: z.enum(['immediate', 'within_7_days', 'within_15_days', 'within_30_days']).optional(),
+  expected_earnings_inr: z.coerce.number().optional(),
 });
 type ProfileForm = z.infer<typeof profileSchema>;
 
 export function Profile() {
   const { state, actions } = usePilot();
   const { session } = useSession();
+  const { lang } = useI18n();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [loadedProfile, setLoadedProfile] = useState<WorkerProfile>(state.profile);
-  const form = useForm<ProfileForm>({ resolver: zodResolver(profileSchema), defaultValues: state.profile });
+  const [prefCats, setPrefCats] = useState<string[]>(state.profile.preferred_categories ?? ['ecommerce_delivery']);
+
+  const form = useForm<ProfileForm>({
+    resolver: zodResolver(profileSchema),
+    defaultValues: {
+      ...state.profile,
+      has_driving_licence: state.profile.has_driving_licence ?? true,
+      employment_preference: state.profile.employment_preference ?? 'full_time',
+      shift_preference: state.profile.shift_preference ?? 'Day (9 AM – 6 PM)',
+      joining_availability: state.profile.joining_availability ?? 'immediate',
+      expected_earnings_inr: state.profile.expected_earnings_inr ?? 18000,
+    },
+  });
+
   const city = form.watch('city');
   const live = form.watch();
-  const prog = profileProgress(live);
-  const areas = useMemo(() => CITIES[city] ?? [], [city]);
+  const prog = profileProgress({ ...loadedProfile, ...live, preferred_categories: prefCats });
+  const areas = useMemo(() => getLocalitiesForCity(city), [city]);
 
   useEffect(() => {
     if (liveMode && session) {
       getLiveWorkerProfile().then((p) => {
-        if (p) {
-          const normalized: ProfileForm = {
-            first_name: p.first_name || '',
-            city: p.city || 'Bengaluru',
-            area: p.area || '',
-            experience: p.experience || '1–3 years',
-            vehicle: p.vehicle || 'Two-wheeler',
-            own_vehicle: p.own_vehicle ?? false,
-            available: p.available ?? true,
-            discoverable: p.discoverable ?? false,
-          };
-          setLoadedProfile(normalized);
-          form.reset(normalized);
-        }
+        if (!p) return;
+        const normalized: ProfileForm = {
+          first_name: p.first_name || '',
+          city: p.city || 'Delhi NCR',
+          area: p.area || '',
+          experience: p.experience || 'Fresher',
+          vehicle: p.vehicle || 'Two-wheeler',
+          own_vehicle: p.own_vehicle ?? false,
+          has_driving_licence: p.has_driving_licence ?? false,
+          available: p.available ?? true,
+          discoverable: p.discoverable ?? false,
+          employment_preference: p.employment_preference || 'full_time',
+          shift_preference: p.shift_preference || 'Day (9 AM – 6 PM)',
+          joining_availability: p.joining_availability || 'immediate',
+          expected_earnings_inr: p.expected_earnings_inr ?? 18000,
+        };
+        setLoadedProfile(p);
+        if (p.preferred_categories?.length) setPrefCats(p.preferred_categories);
+        form.reset(normalized);
       });
     }
   }, [session?.user?.id]);
 
   const onSubmit = async (v: ProfileForm) => {
+    const payload: Partial<WorkerProfile> = {
+      ...v,
+      state_name: getStateForCity(v.city),
+      preferred_categories: prefCats,
+      expected_earnings_period: 'monthly',
+    };
     if (liveMode && session) {
-      const res = await saveLiveWorkerProfile(v);
+      const res = await saveLiveWorkerProfileV2(payload);
       if (res.ok) {
-        setLoadedProfile(v);
-        actions.updateProfile(v);
+        setLoadedProfile((prev) => ({ ...prev, ...payload }));
+        actions.updateProfile(payload);
         form.reset(v);
         queryClient.invalidateQueries({ queryKey: ['worker-profile', session.user?.id] });
         queryClient.invalidateQueries({ queryKey: ['live-candidates'] });
-        toast({ title: 'Profile saved', description: 'Your worker profile has been updated in Supabase.' });
+        toast({ title: 'Profile saved', description: 'Your delivery worker profile is updated.' });
       } else {
         toast({ title: 'Failed to save profile', description: res.error, variant: 'destructive' });
       }
       return;
     }
-    setLoadedProfile(v);
-    actions.updateProfile(v);
+    setLoadedProfile((prev) => ({ ...prev, ...payload }));
+    actions.updateProfile(payload);
     form.reset(v);
-    toast({ title: 'Profile updated', description: 'Your profile details have been saved successfully.' });
+    toast({ title: 'Profile updated', description: 'Changes saved on this device.' });
   };
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader eyebrow="Worker" title="Your profile" description="Only your display name, area, experience and vehicle eligibility are shown. Your phone number is masked by default." />
-      <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
+      <PageHeader eyebrow="Worker" title="Your Delivery Profile" description="Only your display name, locality, experience, vehicle, and licence eligibility are shared. Phone numbers remain private." />
+      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5 rounded-2xl border bg-card p-5 md:p-6">
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5 rounded-2xl border bg-card p-5 md:p-6 shadow-xs">
             <FormField control={form.control} name="first_name" render={({ field }) => (
-              <FormItem><FormLabel>First name</FormLabel><FormControl><Input {...field} data-testid="input-first-name" /></FormControl><FormMessage /></FormItem>)} />
+              <FormItem><FormLabel>Display Name</FormLabel><FormControl><Input {...field} data-testid="input-first-name" /></FormControl><FormMessage /></FormItem>
+            )} />
+
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField control={form.control} name="city" render={({ field }) => (
-                <FormItem><FormLabel>City</FormLabel>
-                  <Select value={field.value} onValueChange={(v) => { field.onChange(v); form.setValue('area', ''); }}>
+                <FormItem><FormLabel>City / Metro Hub</FormLabel>
+                  <Select value={field.value} onValueChange={(v) => { field.onChange(v); form.setValue('area', getLocalitiesForCity(v)[0] || ''); }}>
                     <FormControl><SelectTrigger data-testid="select-profile-city"><SelectValue placeholder="Choose" /></SelectTrigger></FormControl>
-                    <SelectContent>{CITY_NAMES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
-                  </Select><FormMessage /></FormItem>)} />
+                    <SelectContent>{ALL_CITIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  </Select><FormMessage /></FormItem>
+              )} />
+
               <FormField control={form.control} name="area" render={({ field }) => (
-                <FormItem><FormLabel>Area</FormLabel>
+                <FormItem><FormLabel>Locality / Area</FormLabel>
                   <Select value={field.value} onValueChange={field.onChange}>
                     <FormControl><SelectTrigger data-testid="select-profile-area"><SelectValue placeholder="Choose" /></SelectTrigger></FormControl>
                     <SelectContent>{areas.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent>
-                  </Select><FormMessage /></FormItem>)} />
+                  </Select><FormMessage /></FormItem>
+              )} />
+
               <FormField control={form.control} name="experience" render={({ field }) => (
                 <FormItem><FormLabel>Experience</FormLabel>
                   <Select value={field.value} onValueChange={field.onChange}>
                     <FormControl><SelectTrigger data-testid="select-profile-experience"><SelectValue placeholder="Choose" /></SelectTrigger></FormControl>
                     <SelectContent>{EXPERIENCE.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent>
-                  </Select><FormMessage /></FormItem>)} />
+                  </Select><FormMessage /></FormItem>
+              )} />
+
               <FormField control={form.control} name="vehicle" render={({ field }) => (
-                <FormItem><FormLabel>Vehicle you can ride</FormLabel>
+                <FormItem><FormLabel>Vehicle You Operate</FormLabel>
                   <Select value={field.value} onValueChange={field.onChange}>
                     <FormControl><SelectTrigger data-testid="select-profile-vehicle"><SelectValue placeholder="Choose" /></SelectTrigger></FormControl>
                     <SelectContent>{VEHICLES.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent>
-                  </Select><FormMessage /></FormItem>)} />
+                  </Select><FormMessage /></FormItem>
+              )} />
+
+              <FormField control={form.control} name="employment_preference" render={({ field }) => (
+                <FormItem><FormLabel>Preferred Employment</FormLabel>
+                  <Select value={field.value || 'full_time'} onValueChange={field.onChange}>
+                    <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                    <SelectContent>{EMPLOYMENT_TYPES.map((t) => <SelectItem key={t.code} value={t.code}>{lang === 'hi' ? t.labelHi : t.label}</SelectItem>)}</SelectContent>
+                  </Select><FormMessage /></FormItem>
+              )} />
+
+              <FormField control={form.control} name="expected_earnings_inr" render={({ field }) => (
+                <FormItem><FormLabel>Expected Monthly Earnings (₹)</FormLabel>
+                  <FormControl><Input type="number" min={1000} step={500} {...field} /></FormControl><FormMessage /></FormItem>
+              )} />
             </div>
-            {(['own_vehicle', 'available'] as const).map((name) => (
-              <FormField key={name} control={form.control} name={name} render={({ field }) => (
+
+            <div>
+              <Label className="mb-2 block text-xs font-semibold">Preferred Delivery Categories</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {DELIVERY_CATEGORIES.map((c) => {
+                  const active = prefCats.includes(c.code);
+                  return (
+                    <button
+                      key={c.code}
+                      type="button"
+                      onClick={() =>
+                        setPrefCats((prev) =>
+                          prev.includes(c.code)
+                            ? prev.length > 1
+                              ? prev.filter((x) => x !== c.code)
+                              : prev
+                            : [...prev, c.code]
+                        )
+                      }
+                      className={cn(
+                        'rounded-full border px-2.5 py-1 text-[11px] font-medium',
+                        active ? 'border-primary bg-primary/10 text-primary font-semibold' : 'bg-background hover:bg-muted'
+                      )}
+                    >
+                      {deliveryCategoryLabel(c.code, lang)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <FormField control={form.control} name="own_vehicle" render={({ field }) => (
                 <FormItem className="flex items-center justify-between gap-4 rounded-lg border p-3">
-                  <div><FormLabel>{name === 'own_vehicle' ? 'I own this vehicle' : 'Available to start this week'}</FormLabel></div>
-                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid={`switch-${name}`} /></FormControl>
-                </FormItem>)} />
-            ))}
-            <FormField control={form.control} name="discoverable" render={({ field }) => (
-              <FormItem className={cn('flex items-center justify-between gap-4 rounded-lg border-2 p-4', field.value ? 'border-signal/40 bg-signal/5' : 'border-dashed')}>
-                <div>
-                  <FormLabel className="flex items-center gap-2">{field.value ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}Let verified employers find me</FormLabel>
-                  <FormDescription>Off by default. When on, employers see an anonymous card (code, area, experience, vehicle), never your name or number.</FormDescription>
-                </div>
-                <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid="switch-discoverable" /></FormControl>
-              </FormItem>)} />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => form.reset(loadedProfile)} disabled={!form.formState.isDirty}>Discard</Button>
-              <Button type="submit" disabled={!form.formState.isDirty} data-testid="button-save-profile">Save profile</Button>
+                  <div><FormLabel>I own this vehicle</FormLabel></div>
+                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid="switch-own_vehicle" /></FormControl>
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="has_driving_licence" render={({ field }) => (
+                <FormItem className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                  <div><FormLabel>Valid Indian Driving Licence</FormLabel><FormDescription>Boolean eligibility only — no DL numbers collected.</FormDescription></div>
+                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="available" render={({ field }) => (
+                <FormItem className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                  <div><FormLabel>Available to start immediately</FormLabel></div>
+                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid="switch-available" /></FormControl>
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="discoverable" render={({ field }) => (
+                <FormItem className={cn('flex items-center justify-between gap-4 rounded-lg border-2 p-4', field.value ? 'border-signal/40 bg-signal/5' : 'border-dashed')}>
+                  <div>
+                    <FormLabel className="flex items-center gap-2">
+                      {field.value ? <Eye className="h-4 w-4 text-signal" /> : <EyeOff className="h-4 w-4" />}
+                      Let verified employers find me
+                    </FormLabel>
+                    <FormDescription>Off by default. Verified employers see an anonymised card (Area, Experience, Vehicle), never your phone number.</FormDescription>
+                  </div>
+                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid="switch-discoverable" /></FormControl>
+                </FormItem>
+              )} />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" onClick={() => form.reset()} disabled={!form.formState.isDirty}>Discard</Button>
+              <Button type="submit" data-testid="button-save-profile">Save profile</Button>
             </div>
           </form>
         </Form>
+
         <aside className="space-y-4">
-          <div className="rounded-2xl bg-tarmac p-5 text-sidebar-foreground">
-            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/60">Profile strength</p>
-            <p className="font-display text-5xl font-extrabold text-plate" data-testid="text-profile-progress">{prog.pct}%</p>
-            <div className="mt-2"><Meter value={prog.pct} max={100} tone="plate" /></div>
-            <ul className="mt-4 space-y-1.5 text-sm">
+          <div className="rounded-2xl bg-sidebar p-5 text-sidebar-foreground shadow-sm">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/70">Profile strength</p>
+            <p className="font-display text-4xl font-extrabold text-accent mt-1" data-testid="text-profile-progress">{prog.pct}%</p>
+            <div className="mt-2"><Meter value={prog.pct} max={100} tone="signal" /></div>
+            <ul className="mt-4 space-y-1.5 text-xs">
               {prog.checks.map((c) => (
                 <li key={c.label} className={cn('flex items-center gap-2', !c.done && 'text-sidebar-foreground/50')}>
-                  <Check className={cn('h-4 w-4', c.done ? 'text-plate' : 'opacity-30')} />{c.label}
+                  <Check className={cn('h-3.5 w-3.5', c.done ? 'text-accent' : 'opacity-30')} />{c.label}
                 </li>
               ))}
             </ul>
           </div>
-          <div className="rounded-2xl border bg-card p-5 text-sm">
-            <p className="flex items-center gap-2 font-semibold"><Lock className="h-4 w-4" />What employers see</p>
-            <p className="mt-2 text-muted-foreground">{live.first_name || 'First name'} · {live.area || 'Area'} · {live.experience || 'Experience'} · {live.vehicle || 'Vehicle'}</p>
+
+          <div className="rounded-2xl border bg-card p-5 text-xs space-y-2 shadow-xs">
+            <p className="flex items-center gap-1.5 font-bold text-sm"><Lock className="h-4 w-4 text-primary" /> Consent-Gated Preview</p>
+            <p className="text-muted-foreground">
+              {live.discoverable
+                ? 'Verified employers currently see:'
+                : 'Profile discoverability is OFF. Only employers you apply to see:'}
+            </p>
+            <div className="rounded-lg bg-muted/50 p-3 space-y-1">
+              <p className="font-semibold text-foreground">{live.first_name || 'First name'}</p>
+              <p className="text-muted-foreground">{live.area || 'Area'}, {live.city || 'City'}</p>
+              <p className="text-muted-foreground">{live.experience || 'Experience'} · {live.vehicle || 'Vehicle'} · {live.has_driving_licence ? 'Valid DL' : 'No DL'}</p>
+            </div>
+            <p className="flex items-center gap-1 text-signal font-medium">
+              <ShieldCheck className="h-3.5 w-3.5" /> Phone &amp; email always hidden.
+            </p>
           </div>
         </aside>
       </div>
@@ -543,9 +975,11 @@ export function Profile() {
 export function SettingsPage() {
   const { state, actions } = usePilot();
   const { session, user, roleStatus, logout } = useAuth();
+  const { lang, setLang } = useI18n();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [discoverBusy, setDiscoverBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
 
   const { data: liveWorkerProfile, isLoading: liveProfileLoading } = useQuery({
     queryKey: ['worker-profile', user?.id],
@@ -576,16 +1010,30 @@ export function SettingsPage() {
     toast({ title: next ? 'Discoverability enabled' : 'Discoverability disabled' });
   };
 
+  const handleRequestExport = async () => {
+    setExportBusy(true);
+    const res = await submitLiveWorkerAccountRequest(
+      'data_export',
+      `User ${user?.email ?? ''} requested personal data summary under DPDP Act 2023.`
+    );
+    setExportBusy(false);
+    if (res.ok) {
+      toast({ title: 'Data export request logged', description: 'Your DPDP personal data export request has been recorded.' });
+    } else {
+      toast({ title: 'Could not log data export', description: res.error, variant: 'destructive' });
+    }
+  };
+
   const handleRequestDeletion = async () => {
     if (liveMode && user) {
-      const res = await submitLiveSupportTicket(
-        '[DATA ERASURE REQUEST] User Account Deletion under DPDP Act 2023',
-        `User ${user.email} (ID: ${user.id}) formally requested account and personal data erasure.`
+      const res = await submitLiveWorkerAccountRequest(
+        'account_deletion',
+        `User ${user.email} (ID: ${user.id}) formally requested account and personal data erasure under DPDP Act 2023.`
       );
       if (!res.ok) {
         toast({
-          title: 'Erasure ticket could not be logged automatically',
-          description: res.error || 'Please email grievance support once configured.',
+          title: 'Deletion request failed',
+          description: res.error || 'Please use Support to file an erasure request.',
           variant: 'destructive',
         });
         return;
@@ -594,16 +1042,14 @@ export function SettingsPage() {
     actions.reset();
     toast({
       title: 'Deletion request received',
-      description: 'Your data erasure request has been recorded under DPDP Act 2023. Logging out...',
+      description: 'Your data erasure request has been recorded under DPDP Act 2023. Signing out...',
     });
-    setTimeout(() => {
-      logout();
-    }, 1500);
+    setTimeout(() => { logout(); }, 1500);
   };
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <PageHeader eyebrow="Worker" title="Settings & Privacy" description="Manage your preferences, security, and personal data rights under Indian law." />
+      <PageHeader eyebrow="Worker" title="Settings & Privacy" description="Manage language preferences, discoverability consent, and DPDP Act 2023 data rights." />
 
       {session && (
         <section className="rounded-2xl border bg-card p-5">
@@ -627,14 +1073,23 @@ export function SettingsPage() {
               className="gap-1.5 text-xs text-destructive hover:bg-destructive/10 hover:border-destructive/30"
               data-testid="button-settings-logout"
             >
-              <LogOut className="h-3.5 w-3.5" />Log out
+              <LogOut className="h-3.5 w-3.5" /> Log out
             </Button>
           </div>
         </section>
       )}
 
       <section className="divide-y rounded-2xl border bg-card">
-        <Row title="Profile discoverability" body="Allow verified employers to view your anonymized candidate profile. Off by default.">
+        <Row title="Interface language (EN / हिन्दी)" body="Switch menus and key delivery labels between English and Hindi.">
+          <Select value={lang} onValueChange={(v) => setLang(v as 'en' | 'hi')}>
+            <SelectTrigger className="w-[140px] h-9 text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="en">English</SelectItem>
+              <SelectItem value="hi">हिन्दी (Hindi)</SelectItem>
+            </SelectContent>
+          </Select>
+        </Row>
+        <Row title="Profile discoverability" body="Allow verified employers to view your anonymized candidate card. Off by default.">
           <Switch
             checked={isDiscoverable}
             disabled={discoverBusy || (liveMode && Boolean(session) && liveProfileLoading)}
@@ -642,37 +1097,37 @@ export function SettingsPage() {
             data-testid="switch-discoverability"
           />
         </Row>
-        <Row title="New job alerts" body="Receive in-app notifications for fresh openings in your area.">
+        <Row title="New delivery job alerts" body="Receive in-app notifications for fresh openings in your city & area.">
           <Switch checked={state.prefs.jobAlerts} onCheckedChange={(v) => actions.setPrefs({ jobAlerts: v })} data-testid="switch-job-alerts" />
         </Row>
-        <Row title="Application status updates" body="Receive immediate alerts when an employer reviews or shortlists your profile.">
+        <Row title="Application & interview alerts" body="Receive alerts when an employer shortlists or schedules an interview.">
           <Switch checked={state.prefs.statusUpdates} onCheckedChange={(v) => actions.setPrefs({ statusUpdates: v })} data-testid="switch-status-updates" />
         </Row>
       </section>
 
       <section className="rounded-2xl border bg-card p-5">
-        <h2 className="text-base font-bold text-foreground">Data Privacy & Account Rights (DPDP Act 2023)</h2>
+        <h2 className="text-base font-bold text-foreground">DPDP Act 2023 Data Rights</h2>
         <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
-          As a Data Principal under India&apos;s Digital Personal Data Protection Act, 2023, you have the legal right to request the erasure of your personal data.
+          Request a copy of your personal profile &amp; application records, or request permanent account erasure.
         </p>
 
         <div className="mt-4 flex flex-wrap gap-3">
+          <Button variant="outline" size="sm" disabled={exportBusy || !session} onClick={handleRequestExport} className="gap-1.5 text-xs">
+            <Download className="h-3.5 w-3.5" /> {exportBusy ? 'Logging...' : 'Request data export'}
+          </Button>
+
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="outline" size="sm" className="gap-1.5 text-xs text-destructive hover:bg-destructive/10" data-testid="button-request-deletion">
-                <Trash2 className="h-3.5 w-3.5" />Request account deletion
+                <Trash2 className="h-3.5 w-3.5" /> Request account deletion
               </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>Request Account Deletion?</AlertDialogTitle>
                 <AlertDialogDescription className="text-xs leading-relaxed space-y-2">
-                  <p>
-                    Under the Digital Personal Data Protection Act, 2023, you have the right to request erasure of your personal data.
-                  </p>
-                  <p>
-                    This will queue your account, profile records, and application history for permanent deletion. You will be signed out immediately.
-                  </p>
+                  <p>Under the Digital Personal Data Protection Act, 2023, you have the legal right to request erasure of your personal data.</p>
+                  <p>This logs an audited erasure request and signs you out immediately.</p>
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -689,7 +1144,7 @@ export function SettingsPage() {
       <section className="flex flex-wrap gap-4 text-xs text-muted-foreground pt-2">
         <Link href="/terms" className="hover:underline">Terms of Service</Link>
         <Link href="/privacy" className="hover:underline">Privacy Policy</Link>
-        <Link href="/support" className="hover:underline">Grievance & Support</Link>
+        <Link href="/support" className="hover:underline">Grievance &amp; Support</Link>
         <Link href="/help" className="hover:underline">Help Center</Link>
       </section>
     </div>
@@ -699,7 +1154,7 @@ export function SettingsPage() {
 function Row({ title, body, children }: { title: string; body: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4 p-4">
-      <div><p className="font-semibold">{title}</p><p className="text-sm text-muted-foreground">{body}</p></div>{children}
+      <div><p className="font-semibold text-sm">{title}</p><p className="text-xs text-muted-foreground">{body}</p></div>{children}
     </div>
   );
 }
@@ -713,57 +1168,81 @@ type TicketForm = z.infer<typeof ticketSchema>;
 
 export function Support() {
   const { state, actions } = usePilot();
+  const { session } = useSession();
   const { toast } = useToast();
   const form = useForm<TicketForm>({ resolver: zodResolver(ticketSchema), defaultValues: { topic: '', subject: '', body: '' } });
   const mine = state.tickets.filter((t) => t.from === 'worker');
-  const onSubmit = (v: TicketForm) => {
+
+  const onSubmit = async (v: TicketForm) => {
+    if (liveMode && session) {
+      const res = await submitLiveSupportTicket(`[${v.topic}] ${v.subject}`, v.body);
+      if (!res.ok) {
+        toast({ title: 'Could not submit ticket', description: res.error, variant: 'destructive' });
+        return;
+      }
+      form.reset();
+      toast({ title: 'Support ticket submitted', description: 'Trust & Safety will respond cleanly.' });
+      return;
+    }
     actions.createTicket({ ...v, from: 'worker' });
     form.reset();
     toast({ title: 'Support ticket submitted', description: 'Our support team will review your ticket within 24 hours.' });
   };
+
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader eyebrow="Worker" title="Help & safety" description="Answers to common questions, and a way to flag anything that feels wrong." />
-      <div className="mb-6 flex items-start gap-3 rounded-2xl border-2 border-chart-4/40 bg-chart-4/5 p-5">
-        <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-chart-4" />
-        <div><p className="font-bold">Nobody should ask you for money to get a job.</p>
-          <p className="text-sm text-muted-foreground">Deposits, training fees or "registration charges" are red flags. Report it below and stop talking to that recruiter.</p></div>
+      <PageHeader eyebrow="Worker" title="Help & safety" description="Answers to common questions, and direct reporting for any fee demand or safety concern." />
+      <div className="mb-6 flex items-start gap-3 rounded-2xl border-2 border-amber-500/40 bg-amber-500/5 p-5">
+        <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+        <div>
+          <p className="font-bold">Nobody should ask you for money to get a delivery job.</p>
+          <p className="text-sm text-muted-foreground">Deposits, training charges, or &ldquo;registration fees&rdquo; are strictly banned. Report it below immediately.</p>
+        </div>
       </div>
+
       <div className="grid gap-6 lg:grid-cols-2">
         <Accordion type="single" collapsible className="rounded-2xl border bg-card px-5">
           {[
-            ['Who can see my phone number?', 'No one. Employers never see your phone number on FleetWala. Chat stays securely inside the app.'],
-            ['Why is there a 20 applications a day limit?', 'FleetWala enforces an atomic limit of 20 applications per worker per IST calendar day (midnight to midnight). This ensures high intent and faster responses from verified employers.'],
-            ['How is the 15 km radius worked out?', 'Jobs are matched by city and local area within approximately 15 km. Geolocation is strictly optional and processed on-device only.'],
-            ['Are these real jobs?', 'Yes. All listings published on FleetWala are submitted by registered logistics employers and moderated by our trust & safety team before appearing. If you find any suspicious listing, report it immediately.'],
+            ['Who can see my phone number?', 'Employers never see your personal phone number in search or candidate previews. Chat happens inside FleetWala.'],
+            ['Why is there a 20 applications per day limit?', 'FleetWala enforces a 20 applications/day (IST) limit so recruiters can genuinely review candidates faster and prevent spam.'],
+            ['How does the 15 km radius matching work?', 'Jobs are matched by city and neighbourhood within ~15 km. Browser GPS is optional and never stored on servers.'],
+            ['Are Aadhaar or PAN uploads required?', 'No. FleetWala never asks workers to upload Aadhaar, PAN, or driving licence numbers.'],
           ].map(([q, a], i) => (
-            <AccordionItem key={q} value={`q${i}`}><AccordionTrigger className="text-left">{q}</AccordionTrigger><AccordionContent className="text-muted-foreground">{a}</AccordionContent></AccordionItem>
+            <AccordionItem key={q} value={`q${i}`}><AccordionTrigger className="text-left text-sm">{q}</AccordionTrigger><AccordionContent className="text-xs text-muted-foreground">{a}</AccordionContent></AccordionItem>
           ))}
         </Accordion>
+
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 rounded-2xl border bg-card p-5">
-            <h2 className="text-lg font-bold">Contact support</h2>
+            <h2 className="text-base font-bold">Contact support or raise grievance</h2>
             <FormField control={form.control} name="topic" render={({ field }) => (
               <FormItem><FormLabel>Topic</FormLabel>
                 <Select value={field.value} onValueChange={field.onChange}>
                   <FormControl><SelectTrigger data-testid="select-ticket-topic"><SelectValue placeholder="Choose a topic" /></SelectTrigger></FormControl>
-                  <SelectContent>{['Safety', 'Application', 'Profile', 'Other'].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
-                </Select><FormMessage /></FormItem>)} />
+                  <SelectContent>{['Safety / Fee Demand', 'Application', 'Interview', 'Profile & Privacy', 'Other'].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+                </Select><FormMessage /></FormItem>
+            )} />
             <FormField control={form.control} name="subject" render={({ field }) => (
-              <FormItem><FormLabel>Subject</FormLabel><FormControl><Input {...field} data-testid="input-ticket-subject" /></FormControl><FormMessage /></FormItem>)} />
+              <FormItem><FormLabel>Subject</FormLabel><FormControl><Input {...field} data-testid="input-ticket-subject" /></FormControl><FormMessage /></FormItem>
+            )} />
             <FormField control={form.control} name="body" render={({ field }) => (
               <FormItem><FormLabel>What happened?</FormLabel><FormControl><Textarea rows={4} {...field} data-testid="input-ticket-body" /></FormControl>
-                <FormDescription>Do not include phone numbers or ID numbers.</FormDescription><FormMessage /></FormItem>)} />
+                <FormDescription>Do not include Aadhaar or personal phone numbers.</FormDescription><FormMessage /></FormItem>
+            )} />
             <Button type="submit" className="w-full" data-testid="button-submit-ticket">Send to support</Button>
           </form>
         </Form>
       </div>
+
       {mine.length > 0 && (
         <div className="mt-6">
-          <h2 className="mb-3 text-lg font-bold">Your requests</h2>
+          <h2 className="mb-3 text-base font-bold">Your submitted tickets</h2>
           <ul className="divide-y rounded-xl border bg-card">
             {mine.map((t) => (
-              <li key={t.id} className="flex items-center justify-between gap-3 p-4"><div><p className="font-medium">{t.subject}</p><p className="text-xs text-muted-foreground">{t.topic} · {ago(t.created_at)}</p></div><StatusPill status={t.status} /></li>
+              <li key={t.id} className="flex items-center justify-between gap-3 p-4">
+                <div><p className="font-medium text-sm">{t.subject}</p><p className="text-xs text-muted-foreground">{t.topic} · {ago(t.created_at)}</p></div>
+                <StatusPill status={t.status} />
+              </li>
             ))}
           </ul>
         </div>

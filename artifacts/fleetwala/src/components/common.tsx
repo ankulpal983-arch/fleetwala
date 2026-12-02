@@ -6,7 +6,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { hashNum, initials } from '@/lib/format';
 import type { AppStatus, JobStatus, TicketStatus, EmployerStatus } from '@/lib/types';
-
 import { liveMode } from '@/lib/supabase';
 
 const STRIPS = ['bg-primary', 'bg-signal', 'bg-chart-4', 'bg-tarmac'];
@@ -15,9 +14,9 @@ export function Monogram({ name, size = 'md' }: { name: string; size?: 'sm' | 'm
   const strip = STRIPS[hashNum(name) % STRIPS.length];
   const dims = size === 'lg' ? 'h-16 w-[5.5rem] text-xl' : size === 'sm' ? 'h-9 w-12 text-xs' : 'h-12 w-16 text-base';
   return (
-    <div aria-hidden className={cn('flex shrink-0 overflow-hidden rounded-md border-2 border-foreground/85 bg-plate shadow-sm', dims)}>
-      <div className={cn('flex w-2.5 items-end justify-center pb-0.5', strip)} />
-      <div className="flex flex-1 items-center justify-center font-mono font-bold tracking-wider text-accent-foreground">
+    <div aria-hidden className={cn('flex shrink-0 overflow-hidden rounded-md border border-border bg-primary/8 shadow-xs', dims)}>
+      <div className={cn('w-2', strip)} />
+      <div className="flex flex-1 items-center justify-center font-mono font-bold tracking-wider text-foreground">
         {initials(name)}
       </div>
     </div>
@@ -31,42 +30,67 @@ export function SampleTag(_props: { className?: string }) {
 
 const TONES: Record<string, string> = {
   draft: 'bg-muted text-muted-foreground border-border',
-  pending: 'bg-plate/25 text-accent-foreground border-plate/60',
-  approved: 'bg-signal/12 text-signal border-signal/30',
-  paused: 'bg-chart-4/12 text-chart-4 border-chart-4/30',
+  pending: 'bg-amber-500/12 text-amber-800 border-amber-500/35',
+  info_required: 'bg-amber-500/12 text-amber-800 border-amber-500/35',
+  approved: 'bg-signal/12 text-signal border-signal/35',
+  published: 'bg-signal/12 text-signal border-signal/35',
+  paused: 'bg-amber-500/12 text-amber-800 border-amber-500/35',
   closed: 'bg-foreground/8 text-foreground/70 border-foreground/15',
   applied: 'bg-primary/10 text-primary border-primary/25',
-  viewed: 'bg-chart-5/15 text-foreground border-chart-5/40',
-  shortlisted: 'bg-plate/30 text-accent-foreground border-plate/70',
-  hired: 'bg-signal/15 text-signal border-signal/35',
+  viewed: 'bg-sky-500/12 text-sky-800 border-sky-500/30',
+  reviewing: 'bg-sky-500/12 text-sky-800 border-sky-500/30',
+  shortlisted: 'bg-amber-500/14 text-amber-800 border-amber-500/40',
+  interview_scheduled: 'bg-indigo-500/12 text-indigo-800 border-indigo-500/35',
+  scheduled: 'bg-indigo-500/12 text-indigo-800 border-indigo-500/35',
+  accepted: 'bg-signal/15 text-signal border-signal/35',
+  selected: 'bg-teal-500/15 text-teal-800 border-teal-500/40',
+  hired: 'bg-signal/15 text-signal border-signal/40',
+  joined: 'bg-emerald-600/15 text-emerald-800 border-emerald-600/40',
+  completed: 'bg-signal/15 text-signal border-signal/40',
   rejected: 'bg-destructive/10 text-destructive border-destructive/25',
+  declined: 'bg-destructive/10 text-destructive border-destructive/25',
+  cancelled: 'bg-muted text-muted-foreground border-border',
+  no_show: 'bg-destructive/10 text-destructive border-destructive/25',
+  reschedule_requested: 'bg-amber-500/12 text-amber-800 border-amber-500/35',
+  rescheduled: 'bg-indigo-500/12 text-indigo-800 border-indigo-500/35',
   withdrawn: 'bg-muted text-muted-foreground border-border',
-  open: 'bg-chart-4/12 text-chart-4 border-chart-4/30',
-  in_progress: 'bg-plate/25 text-accent-foreground border-plate/60',
-  resolved: 'bg-signal/12 text-signal border-signal/30',
-  verified: 'bg-signal/12 text-signal border-signal/30',
-  unverified: 'bg-plate/25 text-accent-foreground border-plate/60',
+  open: 'bg-amber-500/12 text-amber-800 border-amber-500/35',
+  in_progress: 'bg-primary/10 text-primary border-primary/25',
+  resolved: 'bg-signal/12 text-signal border-signal/35',
+  verified: 'bg-signal/12 text-signal border-signal/35',
+  unverified: 'bg-amber-500/12 text-amber-800 border-amber-500/35',
   suspended: 'bg-destructive/10 text-destructive border-destructive/25',
-  active: 'bg-signal/12 text-signal border-signal/30',
-  invited: 'bg-plate/25 text-accent-foreground border-plate/60',
+  active: 'bg-signal/12 text-signal border-signal/35',
+  invited: 'bg-amber-500/12 text-amber-800 border-amber-500/35',
+};
+
+const LABELS: Record<string, string> = {
+  viewed: 'Under review',
+  reviewing: 'Under review',
+  interview_scheduled: 'Interview scheduled',
+  reschedule_requested: 'Reschedule requested',
+  info_required: 'Info required',
+  rejected: 'Not selected',
+  no_show: 'No-show',
 };
 
 export function StatusPill({ status, testId }: { status: JobStatus | AppStatus | TicketStatus | EmployerStatus | string; testId?: string }) {
+  const label = LABELS[status] ?? status.replace(/_/g, ' ');
   return (
-    <span data-testid={testId} className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize', TONES[status] ?? TONES.draft)}>
-      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
-      {status.replace('_', ' ')}
+    <span data-testid={testId} className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize', TONES[status] ?? TONES.draft)}>
+      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-80" />
+      {label}
     </span>
   );
 }
 
 export function PageHeader({ eyebrow, title, description, actions }: { eyebrow?: string; title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="rise mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+    <div className="rise mb-6 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
       <div>
-        {eyebrow && <p className="mb-1 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">{eyebrow}</p>}
-        <h1 className="text-3xl font-extrabold leading-none md:text-4xl" data-testid="text-page-title">{title}</h1>
-        {description && <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{description}</p>}
+        {eyebrow && <p className="mb-1 font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">{eyebrow}</p>}
+        <h1 className="text-2xl font-extrabold leading-tight tracking-tight md:text-3xl" data-testid="text-page-title">{title}</h1>
+        {description && <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
@@ -75,16 +99,13 @@ export function PageHeader({ eyebrow, title, description, actions }: { eyebrow?:
 
 export function EmptyState({ icon: Icon, title, body, action }: { icon: LucideIcon; title: string; body: string; action?: ReactNode }) {
   return (
-    <div className="rise flex flex-col items-center rounded-xl border border-dashed border-border bg-card/60 px-6 py-14 text-center" data-testid="state-empty">
-      <div className="relative mb-4">
-        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-plate/30">
-          <Icon className="h-6 w-6 text-foreground" />
-        </div>
+    <div className="rise flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-12 text-center" data-testid="state-empty">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <Icon className="h-6 w-6" />
       </div>
-      <h3 className="text-lg font-bold">{title}</h3>
+      <h3 className="text-base font-bold">{title}</h3>
       <p className="mt-1 max-w-sm text-sm text-muted-foreground">{body}</p>
-      <div className="mt-5 w-24 overflow-hidden"><div className="road-dash road-dash-anim" /></div>
-      {action && <div className="mt-5">{action}</div>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
@@ -115,11 +136,11 @@ export function CardSkeleton() {
 }
 
 export function Meter({ value, max, tone = 'primary' }: { value: number; max: number; tone?: 'primary' | 'plate' | 'signal' }) {
-  const pct = Math.min(100, Math.round((value / max) * 100));
+  const pct = Math.min(100, Math.round((value / Math.max(1, max)) * 100));
   const bg = tone === 'plate' ? 'bg-plate' : tone === 'signal' ? 'bg-signal' : 'bg-primary';
   return (
     <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={value} aria-valuemax={max} aria-valuemin={0}>
-      <div className={cn('h-full origin-left rounded-full transition-transform duration-700', bg)} style={{ width: '100%', transform: `scaleX(${pct / 100})` }} />
+      <div className={cn('h-full origin-left rounded-full transition-transform duration-500', bg)} style={{ width: '100%', transform: `scaleX(${pct / 100})` }} />
     </div>
   );
 }
@@ -127,8 +148,8 @@ export function Meter({ value, max, tone = 'primary' }: { value: number; max: nu
 export function Stat({ label, value, hint, testId }: { label: string; value: ReactNode; hint?: string; testId?: string }) {
   return (
     <div className="rounded-xl border bg-card p-4">
-      <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-      <p className="mt-1 font-display text-3xl font-extrabold" data-testid={testId}>{value}</p>
+      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">{label}</p>
+      <p className="mt-1 font-display text-2xl font-extrabold tabular-nums md:text-3xl" data-testid={testId}>{value}</p>
       {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );

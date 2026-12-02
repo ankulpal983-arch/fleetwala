@@ -1,54 +1,27 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
-  Bell, Bookmark, Building2, ChevronDown, ClipboardList, CreditCard, FileClock, Gavel, LayoutDashboard, LifeBuoy,
-  ListChecks, LogIn, LogOut, MessageSquare, Search, Settings, ShieldCheck, UserRound, Users, UsersRound, WifiOff, Briefcase, CheckSquare, HelpCircle, FileText
+  AlertTriangle, Bell, Bookmark, Building2, CalendarClock, ChevronDown, ChevronLeft, ChevronRight,
+  ClipboardList, CreditCard, FileClock, Gavel, Home, Languages, LayoutDashboard, LifeBuoy,
+  ListChecks, LogIn, LogOut, MapPin, Menu, MessageSquare, Plus, Search, Settings, ShieldCheck,
+  UserRound, Users, UsersRound, WifiOff, Briefcase,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { useQuery } from '@tanstack/react-query';
 import { usePilot } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { liveMode } from '@/lib/supabase';
-import { getLiveNotifications } from '@/lib/repo';
+import { getLiveNotifications, getLiveWorkerProfile } from '@/lib/repo';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 export type Workspace = 'worker' | 'employer' | 'admin';
 type NavItem = { href: string; label: string; icon: LucideIcon; short?: string };
-
-const NAV: Record<Workspace, NavItem[]> = {
-  worker: [
-    { href: '/', label: 'Find jobs', icon: Search, short: 'Jobs' },
-    { href: '/saved', label: 'Saved', icon: Bookmark },
-    { href: '/applications', label: 'Applications', icon: ClipboardList, short: 'Applied' },
-    { href: '/messages', label: 'Messages', icon: MessageSquare, short: 'Chat' },
-    { href: '/profile', label: 'Profile', icon: UserRound },
-    { href: '/notifications', label: 'Notifications', icon: Bell },
-    { href: '/settings', label: 'Settings', icon: Settings },
-    { href: '/help', label: 'Help & FAQ', icon: LifeBuoy },
-  ],
-  employer: [
-    { href: '/employer', label: 'Overview', icon: LayoutDashboard },
-    { href: '/employer/jobs', label: 'Manage jobs', icon: Briefcase },
-    { href: '/employer/applicants', label: 'Applicants', icon: ListChecks },
-    { href: '/employer/messages', label: 'Messages', icon: MessageSquare },
-    { href: '/employer/candidates', label: 'Find Candidates', icon: UsersRound },
-    { href: '/employer/billing', label: 'Billing', icon: CreditCard },
-    { href: '/employer/team', label: 'Company Team', icon: Users },
-  ],
-  admin: [
-    { href: '/admin', label: 'Trust overview', icon: LayoutDashboard },
-    { href: '/admin/jobs', label: 'Job moderation', icon: Gavel },
-    { href: '/admin/employers', label: 'Employers', icon: Building2 },
-    { href: '/admin/audit', label: 'Audit log', icon: FileClock },
-    { href: '/admin/support', label: 'Support queue', icon: LifeBuoy },
-  ],
-};
-
-const LABEL: Record<Workspace, string> = { worker: 'Worker', employer: 'Employer', admin: 'Admin' };
 
 export function workspaceFor(path: string): Workspace {
   if (path.startsWith('/employer')) return 'employer';
@@ -57,19 +30,20 @@ export function workspaceFor(path: string): Workspace {
 }
 
 function isActive(href: string, loc: string) {
-  if (href === '/') return loc === '/' || loc.startsWith('/jobs');
+  if (href === '/') return loc === '/';
+  if (href === '/jobs') return loc === '/jobs' || loc.startsWith('/jobs/');
   if (href === '/employer' || href === '/admin') return loc === href;
   return loc.startsWith(href);
 }
 
 export function Wordmark({ dark }: { dark?: boolean }) {
   return (
-    <Link href="/welcome" className="flex items-center gap-2" data-testid="link-home-logo">
-      <span className="flex h-8 overflow-hidden rounded-[5px] border-2 border-foreground/85 bg-plate">
-        <span className="w-1.5 bg-primary" />
-        <span className="flex items-center px-1.5 font-mono text-[11px] font-bold text-accent-foreground">FW</span>
+    <Link href="/welcome" className="flex items-center gap-2 shrink-0" data-testid="link-home-logo">
+      <span className="flex h-8 overflow-hidden rounded-[6px] border-2 border-primary bg-primary text-primary-foreground shadow-xs">
+        <span className="w-1.5 bg-accent" />
+        <span className="flex items-center px-1.5 font-mono text-[11px] font-bold">FW</span>
       </span>
-      <span className={cn('font-display text-xl font-extrabold tracking-tight', dark && 'text-sidebar-foreground')}>
+      <span className={cn('font-display text-lg font-extrabold tracking-tight md:text-xl', dark ? 'text-sidebar-foreground' : 'text-foreground')}>
         Fleet<span className="text-primary">Wala</span>
       </span>
     </Link>
@@ -80,40 +54,126 @@ export function PilotChip() {
   return null;
 }
 
+export function LanguageSwitch() {
+  const { lang, setLang } = useI18n();
+  return (
+    <button
+      type="button"
+      onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
+      className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-xs font-semibold text-foreground hover:bg-muted"
+      aria-label="Switch language between English and Hindi"
+      data-testid="button-language-switch"
+    >
+      <Languages className="h-3.5 w-3.5 text-primary" />
+      <span>{lang === 'en' ? 'हिन्दी' : 'EN'}</span>
+    </button>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const [loc, navigate] = useLocation();
   const { state, online } = usePilot();
   const { session, user, roleStatus, logout } = useAuth();
+  const { t } = useI18n();
+  const [collapsed, setCollapsed] = useState(false);
+  const [empMoreOpen, setEmpMoreOpen] = useState(false);
+
   const { data: liveNotices } = useQuery({
     queryKey: ['notifications-list', user?.id],
     enabled: Boolean(liveMode && session && user?.id),
     queryFn: () => getLiveNotifications(),
     staleTime: 30_000,
   });
+
+  const { data: liveProfile } = useQuery({
+    queryKey: ['worker-profile', user?.id],
+    enabled: Boolean(liveMode && session && user?.id && !roleStatus.isEmployer && !roleStatus.isAdmin),
+    queryFn: () => getLiveWorkerProfile(),
+    staleTime: 60_000,
+  });
+
   const unread = liveMode && session
     ? (liveNotices ?? []).filter((n) => !n.read).length
     : state.notifications.filter((n) => !n.read).length;
 
-  // Determine user's primary workspace based on verified role
   const userPrimaryWorkspace: Workspace = roleStatus.isAdmin
     ? 'admin'
     : roleStatus.isEmployer || roleStatus.employerOrg
     ? 'employer'
     : 'worker';
 
-  // Current view's workspace
   const currentViewWorkspace = workspaceFor(loc);
-
-  // If user is logged in, their sidebar must reflect their authorized role
   const ws = session ? userPrimaryWorkspace : currentViewWorkspace;
-  const nav = NAV[ws];
   const dark = ws !== 'worker';
+
+  const NAV: Record<Workspace, NavItem[]> = {
+    worker: [
+      { href: '/', label: t('navHome'), icon: Home, short: t('navHome') },
+      { href: '/jobs', label: t('navFindJobs'), icon: Search, short: 'Jobs' },
+      { href: '/applications', label: t('navApplications'), icon: ClipboardList, short: 'Applied' },
+      { href: '/messages', label: t('navMessages'), icon: MessageSquare, short: 'Chat' },
+      { href: '/profile', label: t('navProfile'), icon: UserRound, short: t('navProfile') },
+      { href: '/saved', label: t('navSaved'), icon: Bookmark },
+      { href: '/notifications', label: t('navNotifications'), icon: Bell },
+      { href: '/settings', label: t('navSettings'), icon: Settings },
+      { href: '/help', label: t('navHelp'), icon: LifeBuoy },
+    ],
+    employer: [
+      { href: '/employer', label: t('empOverview'), icon: LayoutDashboard },
+      { href: '/employer/jobs', label: t('empJobs'), icon: Briefcase, short: 'Jobs' },
+      { href: '/employer/applicants', label: t('empApplicants'), icon: ListChecks },
+      { href: '/employer/messages', label: t('empMessages'), icon: MessageSquare },
+      { href: '/employer/candidates', label: t('empCandidates'), icon: UsersRound },
+      { href: '/employer/interviews', label: t('empInterviews'), icon: CalendarClock },
+      { href: '/employer/notifications', label: t('navNotifications'), icon: Bell },
+      { href: '/employer/billing', label: t('empBilling'), icon: CreditCard },
+      { href: '/employer/team', label: t('empTeam'), icon: Users },
+      { href: '/employer/company', label: t('empCompany'), icon: Building2 },
+      { href: '/support', label: t('navHelp'), icon: LifeBuoy },
+    ],
+    admin: [
+      { href: '/admin', label: 'Trust overview', icon: LayoutDashboard },
+      { href: '/admin/employers', label: 'Employers & KYC', icon: Building2 },
+      { href: '/admin/jobs', label: 'Job moderation', icon: Gavel },
+      { href: '/admin/reports', label: 'Reports & fraud', icon: AlertTriangle },
+      { href: '/admin/support', label: 'Support queue', icon: LifeBuoy },
+      { href: '/admin/audit', label: 'Audit log', icon: FileClock },
+    ],
+  };
+
+  const nav = NAV[ws];
+  const workerLocLabel = liveMode && liveProfile?.city
+    ? `${liveProfile.area ? `${liveProfile.area}, ` : ''}${liveProfile.city}`
+    : state.profile.city || 'India';
 
   return (
     <div className="min-h-[100dvh] bg-background">
-      <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-3 px-4">
+      {/* Compact Sticky Top Bar */}
+      <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-2.5 px-3 md:px-4">
           <Wordmark />
+
+          {ws === 'worker' && (
+            <Link
+              href="/jobs"
+              className="hidden sm:inline-flex items-center gap-1 rounded-full border bg-muted/60 px-2.5 py-1 text-xs font-medium text-foreground/85 hover:bg-muted"
+              data-testid="chip-current-location"
+            >
+              <MapPin className="h-3.5 w-3.5 text-primary" />
+              <span className="max-w-[160px] truncate">{workerLocLabel}</span>
+            </Link>
+          )}
+
+          {ws === 'employer' && session && (
+            <Link
+              href="/employer/jobs?new=1"
+              className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+              data-testid="button-header-post-job"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t('postJob')}
+            </Link>
+          )}
 
           <div className="ml-auto flex items-center gap-2">
             {!online && (
@@ -122,13 +182,31 @@ export function Shell({ children }: { children: ReactNode }) {
               </span>
             )}
 
+            <LanguageSwitch />
+
+            {session && (
+              <Link
+                href={ws === 'employer' ? '/employer/notifications' : '/notifications'}
+                aria-label={`Notifications, ${unread} unread`}
+                className="relative flex h-9 w-9 items-center justify-center rounded-full hover:bg-muted"
+                data-testid="link-notifications"
+              >
+                <Bell className="h-4.5 w-4.5" />
+                {unread > 0 && (
+                  <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-white">
+                    {unread}
+                  </span>
+                )}
+              </Link>
+            )}
+
             {session ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm" className="gap-1.5 text-xs font-semibold" data-testid="button-account-menu">
                     <UserRound className="h-4 w-4 text-primary" />
-                    <span className="hidden sm:inline font-medium">{user?.email}</span>
-                    <span className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <span className="hidden md:inline max-w-[150px] truncate font-medium">{user?.email}</span>
+                    <span className="inline-flex items-center rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
                       {roleStatus.isAdmin ? 'Admin' : roleStatus.isEmployer ? 'Employer' : 'Worker'}
                     </span>
                     <ChevronDown className="h-3.5 w-3.5 opacity-60" />
@@ -138,183 +216,220 @@ export function Shell({ children }: { children: ReactNode }) {
                   <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
                     <strong className="text-foreground">{user?.email}</strong><br />
                     <span className="text-[11px] text-muted-foreground">
-                      Role: {roleStatus.isAdmin ? 'Platform Administrator' : roleStatus.isEmployer ? 'Hiring Employer' : 'Logistics Worker'}
+                      {roleStatus.isAdmin ? 'Platform Administrator' : roleStatus.isEmployer ? 'Employer Organization' : 'Delivery Partner'}
                     </span>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-
-                  {/* Role-Specific Account Navigation */}
-                  {roleStatus.isAdmin ? (
-                    <>
-                      <DropdownMenuItem onSelect={() => navigate('/admin')} className="cursor-pointer" data-testid="menu-item-admin-console">
-                        <LayoutDashboard className="mr-2 h-4 w-4 text-primary" />Admin Console
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/admin/jobs')} className="cursor-pointer" data-testid="menu-item-admin-jobs">
-                        <Gavel className="mr-2 h-4 w-4 text-muted-foreground" />Job Moderation
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/admin/employers')} className="cursor-pointer" data-testid="menu-item-admin-employers">
-                        <Building2 className="mr-2 h-4 w-4 text-muted-foreground" />Employer Verification
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/admin/audit')} className="cursor-pointer" data-testid="menu-item-admin-audit">
-                        <FileClock className="mr-2 h-4 w-4 text-muted-foreground" />Audit Log
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/admin/support')} className="cursor-pointer" data-testid="menu-item-admin-support">
-                        <LifeBuoy className="mr-2 h-4 w-4 text-muted-foreground" />Support Queue
-                      </DropdownMenuItem>
-                    </>
-                  ) : roleStatus.isEmployer || roleStatus.employerOrg ? (
-                    <>
-                      <DropdownMenuItem onSelect={() => navigate('/employer')} className="cursor-pointer" data-testid="menu-item-employer-dashboard">
-                        <LayoutDashboard className="mr-2 h-4 w-4 text-primary" />My Dashboard
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/employer/jobs')} className="cursor-pointer" data-testid="menu-item-employer-jobs">
-                        <Briefcase className="mr-2 h-4 w-4 text-muted-foreground" />Manage Jobs
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/employer/candidates')} className="cursor-pointer" data-testid="menu-item-employer-candidates">
-                        <UsersRound className="mr-2 h-4 w-4 text-muted-foreground" />Find Candidates
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/employer/team')} className="cursor-pointer" data-testid="menu-item-employer-team">
-                        <Building2 className="mr-2 h-4 w-4 text-muted-foreground" />Company Profile & Team
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/support')} className="cursor-pointer" data-testid="menu-item-support">
-                        <LifeBuoy className="mr-2 h-4 w-4 text-muted-foreground" />Help & Support
-                      </DropdownMenuItem>
-                    </>
-                  ) : (
-                    <>
-                      <DropdownMenuItem onSelect={() => navigate('/')} className="cursor-pointer" data-testid="menu-item-worker-dashboard">
-                        <Search className="mr-2 h-4 w-4 text-primary" />My Dashboard (Find Jobs)
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/profile')} className="cursor-pointer" data-testid="menu-item-worker-profile">
-                        <UserRound className="mr-2 h-4 w-4 text-muted-foreground" />My Profile
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/applications')} className="cursor-pointer" data-testid="menu-item-worker-apps">
-                        <ClipboardList className="mr-2 h-4 w-4 text-muted-foreground" />My Applications
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/settings')} className="cursor-pointer" data-testid="menu-item-worker-settings">
-                        <Settings className="mr-2 h-4 w-4 text-muted-foreground" />Account Settings
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/notifications')} className="cursor-pointer" data-testid="menu-item-worker-notices">
-                        <Bell className="mr-2 h-4 w-4 text-muted-foreground" />Notifications
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => navigate('/help')} className="cursor-pointer" data-testid="menu-item-worker-help">
-                        <LifeBuoy className="mr-2 h-4 w-4 text-muted-foreground" />Help & FAQ
-                      </DropdownMenuItem>
-                    </>
-                  )}
-
+                  {nav.slice(0, 6).map((item) => (
+                    <DropdownMenuItem key={item.href} onSelect={() => navigate(item.href)} className="cursor-pointer">
+                      <item.icon className="mr-2 h-4 w-4 text-muted-foreground" />
+                      {item.label}
+                    </DropdownMenuItem>
+                  ))}
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={logout}
-                    className="cursor-pointer text-destructive focus:bg-destructive/10 focus:text-destructive"
-                    data-testid="menu-item-logout"
-                  >
-                    <LogOut className="mr-2 h-4 w-4" />Log Out
+                  <DropdownMenuItem onSelect={logout} className="cursor-pointer text-destructive focus:bg-destructive/10 focus:text-destructive" data-testid="menu-item-logout">
+                    <LogOut className="mr-2 h-4 w-4" />{t('logOut')}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : null}
-
-            {session && ws === 'worker' && (
-              <Link href="/notifications" aria-label={`Notifications, ${unread} unread`} className="relative rounded-full p-2 hover:bg-muted" data-testid="link-notifications">
-                <Bell className="h-5 w-5" />
-                {unread > 0 && <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-chart-4 px-1 text-[10px] font-bold text-white">{unread}</span>}
-              </Link>
-            )}
-
-            {!session ? (
-              <div className="flex items-center gap-2">
-                <Link href="/login" className="inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold hover:bg-muted" data-testid="link-login">
-                  <LogIn className="h-3.5 w-3.5" />Sign in
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <Link href="/login" className="inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-semibold hover:bg-muted" data-testid="link-login">
+                  <LogIn className="h-3.5 w-3.5" />{t('signIn')}
                 </Link>
-                <Link href="/signup" className="hidden sm:inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90" data-testid="link-signup">
-                  Register
+                <Link href="/signup" className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90" data-testid="link-signup">
+                  {t('register')}
                 </Link>
               </div>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={logout}
-                className="gap-1.5 text-xs text-muted-foreground hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
-                data-testid="button-header-logout"
-                title="Sign out of FleetWala"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Log out</span>
-              </Button>
             )}
           </div>
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-[1400px]">
-        <aside className={cn('sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-60 shrink-0 flex-col md:flex', dark ? 'tarmac-grid bg-sidebar text-sidebar-foreground' : 'border-r')}>
-          <p className={cn('px-5 pb-2 pt-6 font-mono text-[10px] uppercase tracking-[0.2em]', dark ? 'text-sidebar-foreground/50' : 'text-muted-foreground')}>
-            {LABEL[ws]} Portal
-          </p>
-          <nav className="flex flex-col gap-0.5 px-3" aria-label={`${LABEL[ws]} navigation`}>
+      <div className="mx-auto flex max-w-[1440px]">
+        {/* Persistent Desktop Sidebar (Collapsible on Employer/Admin, clean Worker nav on desktop) */}
+        <aside
+          className={cn(
+            'sticky top-14 hidden h-[calc(100dvh-3.5rem)] shrink-0 flex-col border-r transition-[width] duration-200 md:flex',
+            dark ? 'bg-sidebar text-sidebar-foreground border-sidebar-border' : 'bg-card border-border',
+            collapsed ? 'w-16' : 'w-60'
+          )}
+        >
+          <div className="flex items-center justify-between px-4 pt-4 pb-2">
+            {!collapsed && (
+              <p className={cn('font-mono text-[10px] uppercase tracking-[0.18em]', dark ? 'text-sidebar-foreground/60' : 'text-muted-foreground')}>
+                {ws === 'admin' ? 'Trust & Ops' : ws === 'employer' ? 'Recruiter Hub' : 'Delivery Portal'}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              className={cn('ml-auto rounded p-1 hover:bg-muted/20', dark ? 'text-sidebar-foreground/70' : 'text-muted-foreground')}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            </button>
+          </div>
+
+          <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-1" aria-label={`${ws} navigation`}>
             {nav.map((n) => {
               const active = isActive(n.href, loc);
               return (
-                <Link key={n.href} href={n.href} data-testid={`nav-${n.href.replace(/\//g, '-') || 'home'}`}
-                  className={cn('group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                    dark ? (active ? 'bg-sidebar-primary text-sidebar-primary-foreground' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-foreground')
-                      : (active ? 'bg-foreground text-background' : 'text-foreground/75 hover:bg-muted'))}>
-                  <n.icon className="h-4 w-4" />{n.label}
-                  {n.href === '/notifications' && unread > 0 && <span className="ml-auto rounded-full bg-chart-4 px-1.5 text-[10px] font-bold text-white">{unread}</span>}
+                <Link
+                  key={n.href}
+                  href={n.href}
+                  title={n.label}
+                  data-testid={`nav-${n.href.replace(/\//g, '-') || 'home'}`}
+                  className={cn(
+                    'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                    dark
+                      ? active
+                        ? 'bg-sidebar-primary text-sidebar-primary-foreground'
+                        : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground'
+                      : active
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-foreground/80 hover:bg-muted'
+                  )}
+                >
+                  <n.icon className="h-4 w-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{n.label}</span>}
+                  {!collapsed && n.href.includes('notifications') && unread > 0 && (
+                    <span className="ml-auto rounded-full bg-destructive px-1.5 text-[10px] font-bold text-white">{unread}</span>
+                  )}
                 </Link>
               );
             })}
           </nav>
 
-          <div className="mt-auto px-5 pb-5">
-            {session && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={logout}
-                className={cn('mb-3 w-full justify-start gap-2 text-xs', dark ? 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-destructive' : 'text-muted-foreground hover:bg-destructive/10 hover:text-destructive')}
-                data-testid="button-sidebar-logout"
-              >
-                <LogOut className="h-3.5 w-3.5" />Sign out
-              </Button>
-            )}
-            <div className={cn('mb-3 overflow-hidden', dark ? 'opacity-60' : 'opacity-80')}><div className="road-dash" /></div>
-            <div className={cn('flex flex-wrap gap-x-3 gap-y-1 text-[11px]', dark ? 'text-sidebar-foreground/55' : 'text-muted-foreground')}>
-              <Link href="/terms" className="hover:underline">Terms</Link>
-              <Link href="/privacy" className="hover:underline">Privacy</Link>
-              <Link href="/support" className="hover:underline">Support</Link>
-              <Link href="/help" className="hover:underline">Help</Link>
+          {!collapsed && (
+            <div className={cn('border-t p-4', dark ? 'border-sidebar-border' : 'border-border')}>
+              {session && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={logout}
+                  className={cn('mb-2 w-full justify-start gap-2 text-xs', dark ? 'text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-white' : 'text-muted-foreground hover:text-destructive')}
+                  data-testid="button-sidebar-logout"
+                >
+                  <LogOut className="h-3.5 w-3.5" />{t('logOut')}
+                </Button>
+              )}
+              <div className={cn('flex flex-wrap gap-x-3 gap-y-1 text-[11px]', dark ? 'text-sidebar-foreground/60' : 'text-muted-foreground')}>
+                <Link href="/terms" className="hover:underline">Terms</Link>
+                <Link href="/privacy" className="hover:underline">Privacy</Link>
+                <Link href="/support" className="hover:underline">Support</Link>
+                <Link href="/help" className="hover:underline">Help</Link>
+              </div>
             </div>
-          </div>
+          )}
         </aside>
 
+        {/* Main Content Area */}
         <div className="min-w-0 flex-1">
-          {ws !== 'worker' && (
-            <nav className="scrollbar-none flex gap-1 overflow-x-auto border-b bg-sidebar px-3 py-2 md:hidden" aria-label="Section navigation">
+          {ws === 'admin' && (
+            <nav className="scrollbar-none flex gap-1 overflow-x-auto border-b bg-sidebar px-3 py-2 md:hidden" aria-label="Admin mobile navigation">
               {nav.map((n) => (
-                <Link key={n.href} href={n.href} className={cn('shrink-0 rounded-md px-3 py-1.5 text-xs font-medium', isActive(n.href, loc) ? 'bg-sidebar-primary text-sidebar-primary-foreground' : 'text-sidebar-foreground/75')}>
+                <Link
+                  key={n.href}
+                  href={n.href}
+                  className={cn(
+                    'shrink-0 rounded-md px-3 py-1.5 text-xs font-medium',
+                    isActive(n.href, loc) ? 'bg-sidebar-primary text-sidebar-primary-foreground' : 'text-sidebar-foreground/80'
+                  )}
+                >
                   {n.label}
                 </Link>
               ))}
             </nav>
           )}
-          <main className={cn('px-4 py-6 md:px-8 md:py-8', ws === 'worker' && 'pb-28 md:pb-8')}>{children}</main>
+          <main className={cn('px-3.5 py-5 sm:px-6 md:px-8 md:py-7', ws !== 'admin' && 'pb-24 md:pb-8')}>
+            {children}
+          </main>
         </div>
       </div>
 
+      {/* Mobile Worker Bottom Navigation: Home | Find Jobs | Applications | Messages | Profile */}
       {ws === 'worker' && (
-        <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Worker navigation">
+        <nav
+          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+          aria-label="Worker navigation"
+        >
           {nav.slice(0, 5).map((n) => {
             const active = isActive(n.href, loc);
             return (
-              <Link key={n.href} href={n.href} className={cn('flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium', active ? 'text-primary' : 'text-muted-foreground')} data-testid={`tab-${n.label.toLowerCase().replace(/\s/g, '-')}`}>
-                <span className={cn('rounded-full px-3 py-1 transition-colors', active && 'bg-plate/50')}><n.icon className="h-5 w-5" /></span>
-                {n.short ?? n.label}
+              <Link
+                key={n.href}
+                href={n.href}
+                className={cn(
+                  'flex min-h-[56px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium',
+                  active ? 'text-primary' : 'text-muted-foreground'
+                )}
+                data-testid={`tab-${(n.short ?? n.label).toLowerCase().replace(/\s/g, '-')}`}
+              >
+                <span className={cn('rounded-full px-3 py-0.5 transition-colors', active && 'bg-primary/12')}>
+                  <n.icon className="h-5 w-5" />
+                </span>
+                <span className="truncate max-w-full px-0.5">{n.short ?? n.label}</span>
               </Link>
             );
           })}
+        </nav>
+      )}
+
+      {/* Mobile Employer Bottom Navigation: Overview | Jobs | Applicants | Messages | More */}
+      {ws === 'employer' && (
+        <nav
+          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+          aria-label="Employer navigation"
+        >
+          {nav.slice(0, 4).map((n) => {
+            const active = isActive(n.href, loc);
+            return (
+              <Link
+                key={n.href}
+                href={n.href}
+                className={cn(
+                  'flex min-h-[56px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium',
+                  active ? 'text-primary' : 'text-muted-foreground'
+                )}
+              >
+                <span className={cn('rounded-full px-3 py-0.5', active && 'bg-primary/12')}>
+                  <n.icon className="h-5 w-5" />
+                </span>
+                <span className="truncate">{n.short ?? n.label}</span>
+              </Link>
+            );
+          })}
+          <Sheet open={empMoreOpen} onOpenChange={setEmpMoreOpen}>
+            <SheetTrigger asChild>
+              <button
+                type="button"
+                className="flex min-h-[56px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium text-muted-foreground"
+                data-testid="button-employer-mobile-more"
+              >
+                <Menu className="h-5 w-5" />
+                <span>More</span>
+              </button>
+            </SheetTrigger>
+            <SheetContent side="bottom" className="rounded-t-2xl">
+              <SheetHeader>
+                <SheetTitle>Recruiter Workspace</SheetTitle>
+              </SheetHeader>
+              <div className="mt-4 grid grid-cols-2 gap-2 pb-4">
+                {nav.slice(4).map((n) => (
+                  <Link
+                    key={n.href}
+                    href={n.href}
+                    onClick={() => setEmpMoreOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg border bg-card p-3 text-sm font-medium hover:bg-muted"
+                  >
+                    <n.icon className="h-4 w-4 text-primary" />
+                    <span>{n.label}</span>
+                  </Link>
+                ))}
+              </div>
+            </SheetContent>
+          </Sheet>
         </nav>
       )}
     </div>

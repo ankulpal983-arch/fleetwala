@@ -6,7 +6,11 @@
 
 import { getSupabase, supabaseConfigured } from './supabase';
 import { istDay } from './rules';
-import type { AppStatus, Application, AuditEntry, Candidate, Employer, Job, JobStatus, Notice, Thread, TicketStatus, WorkerProfile } from './types';
+import { mapDeliveryCodeToLegacy, mapLegacyCategoryToV2, normalizeDeliveryMode } from './taxonomy';
+import type {
+  AppStatus, Application, AuditEntry, Candidate, Employer, Interview, Job, JobStatus,
+  Notice, ScreeningAnswer, Thread, TicketStatus, WorkerProfile,
+} from './types';
 import type { JobInput } from './store';
 
 export interface RepositoryResult<T = void> {
@@ -66,11 +70,13 @@ export function fromDbExperience(band?: string | null): string {
 export function toDbVehicle(v?: string): string | null {
   if (!v) return null;
   const lower = v.toLowerCase();
-  if (lower.includes('two') || lower.includes('motorcycle')) return 'motorcycle';
+  if (lower.includes('lcv') || lower.includes('commercial')) return 'lcv';
+  if (lower.includes('three') || lower.includes('3w') || lower.includes('goods')) return 'three_wheeler_goods';
   if (lower.includes('scooter')) return 'scooter';
-  if (lower.includes('e-bike') || lower.includes('ev')) return 'ev';
+  if (lower.includes('ev_two') || lower.includes('electric') || lower.includes('e-bike') || lower === 'ev') return 'ev';
+  if (lower.includes('two') || lower.includes('motorcycle')) return 'motorcycle';
   if (lower.includes('bicycle')) return 'bicycle';
-  if (lower.includes('three')) return 'motorcycle';
+  if (lower.includes('walk')) return 'walking';
   if (lower.includes('none')) return 'none';
   return 'none';
 }
@@ -78,10 +84,73 @@ export function toDbVehicle(v?: string): string | null {
 export function fromDbVehicle(v?: string | null): string {
   if (!v) return 'Two-wheeler';
   if (v === 'motorcycle' || v === 'scooter') return 'Two-wheeler';
-  if (v === 'ev') return 'E-bike';
+  if (v === 'ev' || v === 'ev_two_wheeler') return 'E-bike';
   if (v === 'bicycle') return 'Bicycle';
+  if (v === 'three_wheeler_goods') return 'Three-wheeler';
+  if (v === 'lcv') return 'LCV';
   if (v === 'none' || v === 'walking') return 'None needed';
   return 'Two-wheeler';
+}
+
+function mapDbRowToJob(j: any, statusOverride?: JobStatus): Job {
+  const deliveryCat = mapLegacyCategoryToV2(j.delivery_category || j.category);
+  const mode = normalizeDeliveryMode(j.delivery_mode || (j.requires_driving_licence ? 'motorcycle' : 'walking'));
+  return {
+    id: j.id,
+    employer_id: j.employer_id,
+    title: j.title,
+    company: j.company || j.employers?.display_name || j.employers?.legal_name || 'Verified Logistics Partner',
+    city: j.city,
+    area: j.area || 'Central',
+    state_name: j.state_name ?? null,
+    pincode: j.postal_code ?? null,
+    category: (j.category || mapDeliveryCodeToLegacy(deliveryCat)) as any,
+    delivery_category: deliveryCat,
+    employment_type: j.employment_type || 'full_time',
+    delivery_mode: mode,
+    compensation_mode: j.compensation_mode || 'monthly',
+    min_salary: j.salary_min_inr ?? 18000,
+    max_salary: j.salary_max_inr ?? 24000,
+    daily_pay_inr: j.daily_pay_inr ?? null,
+    per_order_pay_inr: j.per_order_pay_inr ?? null,
+    incentive_summary: j.incentive_summary ?? null,
+    joining_bonus_inr: j.joining_bonus_inr ?? null,
+    shift: j.shift_timing || 'Day 9–6',
+    shift_start: j.shift_start ?? null,
+    shift_end: j.shift_end ?? null,
+    working_days: j.working_days ?? '6 days/week',
+    weekly_off: j.weekly_off ?? '1 rotational day off',
+    vehicle: j.requires_driving_licence ? 'Two-wheeler with licence' : (mode === 'walking' ? 'None needed' : fromDbVehicle(mode)),
+    company_vehicle_provided: Boolean(j.company_vehicle_provided),
+    fuel_allowance: j.fuel_allowance ?? false,
+    ev_charging_allowance: Boolean(j.ev_charging_allowance),
+    licence_required: Boolean(j.requires_driving_licence),
+    fresher_friendly: j.fresher_friendly ?? true,
+    immediate_joining: Boolean(j.immediate_joining),
+    smartphone_required: j.smartphone_required ?? true,
+    experience: j.experience_required || 'Fresher',
+    experience_required: j.experience_required || 'fresher',
+    reporting_hub: j.reporting_hub ?? null,
+    delivery_zone: j.delivery_zone ?? null,
+    search_radius_km: j.search_radius_km ?? 15,
+    urgency: j.urgency || 'normal',
+    joining_date: j.joining_date ?? null,
+    deductions_note: j.deductions_note ?? null,
+    interview_mode: j.interview_mode || 'in_person',
+    interview_location: j.interview_location ?? null,
+    screening_questions: Array.isArray(j.screening_questions) ? j.screening_questions : [],
+    description: j.description,
+    openings: j.openings_count ?? 1,
+    status: statusOverride ?? fromDbJobState(j.state),
+    expires_at: j.expires_at || new Date(Date.now() + 30 * 86400000).toISOString(),
+    created_at: j.created_at,
+    moderation_note: j.review_note,
+    is_flagged: Boolean(j.is_flagged),
+    flag_reason: j.flag_reason ?? null,
+    is_template: Boolean(j.is_template),
+    template_name: j.template_name ?? null,
+    employer_status: j.employer_verification_state ?? j.employers?.verification_state,
+  };
 }
 
 /** Check if live repository operations can be performed */
@@ -89,75 +158,37 @@ export function isLiveReady(): boolean {
   return supabaseConfigured && Boolean(getSupabase());
 }
 
-/** Fetch live published jobs from Supabase or returns empty array if no published jobs */
+/** Fetch live published jobs from Supabase (V2 RPC first with clean V1 RPC fallback) */
 export async function getLiveJobs(): Promise<Job[]> {
   const c = getSupabase();
   if (!c) return [];
 
-  // 1. Try public RPC first (works for visitors and authenticated users alike)
+  try {
+    const { data: v2Jobs, error: v2Err } = await c.rpc('get_public_published_jobs_v2');
+    if (!v2Err && Array.isArray(v2Jobs)) {
+      return v2Jobs.map((j: any) => mapDbRowToJob(j, 'approved'));
+    }
+  } catch (err) {
+    console.warn('[Repo] get_public_published_jobs_v2 fallback:', err);
+  }
+
   try {
     const { data: rpcJobs, error: rpcErr } = await c.rpc('get_public_published_jobs');
-    if (!rpcErr && rpcJobs && Array.isArray(rpcJobs)) {
-      return rpcJobs.map((j: any) => ({
-        id: j.id,
-        employer_id: j.employer_id,
-        title: j.title,
-        company: j.company || 'Verified Logistics Partner',
-        city: j.city,
-        area: j.area || 'Central',
-        category: j.category as any,
-        min_salary: j.salary_min_inr || 18000,
-        max_salary: j.salary_max_inr || 24000,
-        shift: 'Morning & General',
-        vehicle: j.requires_driving_licence ? 'Two-wheeler with licence' : 'Any vehicle',
-        fuel_allowance: true,
-        licence_required: j.requires_driving_licence || false,
-        experience: '1-3 years',
-        description: j.description,
-        openings: 5,
-        status: 'approved' as JobStatus,
-        expires_at: j.expires_at || new Date(Date.now() + 30 * 86400000).toISOString(),
-        created_at: j.created_at,
-        moderation_note: undefined,
-      }));
+    if (!rpcErr && Array.isArray(rpcJobs)) {
+      return rpcJobs.map((j: any) => mapDbRowToJob(j, 'approved'));
     }
   } catch (err) {
     console.warn('[Repo] get_public_published_jobs RPC fallback:', err);
   }
 
-  // 2. Fallback to direct authenticated select
   const { data, error } = await c
     .from('jobs')
     .select('*, employers(legal_name)')
     .eq('state', 'published')
     .order('created_at', { ascending: false });
 
-  if (error || !data) {
-    return [];
-  }
-
-  return data.map((j: any) => ({
-    id: j.id,
-    employer_id: j.employer_id,
-    title: j.title,
-    company: j.employers?.legal_name || 'Verified Logistics Partner',
-    city: j.city,
-    area: j.area || 'Central',
-    category: j.category as any,
-    min_salary: j.salary_min_inr || 18000,
-    max_salary: j.salary_max_inr || 24000,
-    shift: 'Morning & General',
-    vehicle: j.requires_driving_licence ? 'Two-wheeler with licence' : 'Any vehicle',
-    fuel_allowance: true,
-    licence_required: j.requires_driving_licence || false,
-    experience: '1-3 years',
-    description: j.description,
-    openings: 5,
-    status: (j.state === 'published' ? 'approved' : j.state) as JobStatus,
-    expires_at: j.expires_at || new Date(Date.now() + 30 * 86400000).toISOString(),
-    created_at: j.created_at,
-    moderation_note: j.review_note,
-  }));
+  if (error || !data) return [];
+  return data.map((j: any) => mapDbRowToJob(j));
 }
 
 /** Fetch employer jobs from Supabase */
@@ -204,10 +235,27 @@ export async function getLiveEmployerJobs(employerId?: string): Promise<Job[] | 
   }));
 }
 
-/** Apply to job using atomic backend RPC (enforces 20/day IST limit & row lock) */
-export async function applyToLiveJob(jobId: string): Promise<RepositoryResult<{ applicationId: string; wasExisting: boolean }>> {
+/** Apply to job using atomic backend RPC (enforces 20/day IST limit & optional delivery screening answers) */
+export async function applyToLiveJob(
+  jobId: string,
+  screeningAnswers?: ScreeningAnswer[]
+): Promise<RepositoryResult<{ applicationId: string; wasExisting: boolean }>> {
   const c = getSupabase();
   if (!c) return { ok: false, error: 'Database connection unavailable. Please try again later.' };
+
+  if (screeningAnswers && screeningAnswers.length > 0) {
+    const { data: v2Data, error: v2Err } = await c.rpc('apply_to_job_v2', {
+      p_job_id: jobId,
+      p_screening_answers: screeningAnswers,
+    });
+    if (!v2Err && v2Data) {
+      const result = Array.isArray(v2Data) ? v2Data[0] : v2Data;
+      return {
+        ok: true,
+        data: { applicationId: result?.application_id, wasExisting: result?.was_existing },
+      };
+    }
+  }
 
   const { data, error } = await c.rpc('apply_to_job', { p_job_id: jobId });
   if (error) {
@@ -240,15 +288,37 @@ export async function getLiveWorkerProfile(): Promise<WorkerProfile | null> {
 
   if (error || !data) return null;
 
+  const { data: pref } = await c
+    .from('worker_preferences')
+    .select('preferred_categories, preferred_shifts, preferred_radius_km')
+    .eq('worker_id', data.id)
+    .maybeSingle();
+
   return {
     first_name: data.full_name ? data.full_name.split(' ')[0] : '',
+    phone: data.phone_e164 || undefined,
     city: data.city || '',
+    state_name: data.state_name || undefined,
     area: data.locality || data.address_line || '',
+    pincode: data.postal_code || undefined,
     experience: fromDbExperience(data.experience_band),
     vehicle: fromDbVehicle(data.vehicle_type),
     own_vehicle: data.has_own_vehicle || false,
+    has_driving_licence: data.has_driving_licence ?? false,
     available: data.availability !== 'unavailable',
     discoverable: data.discoverable || false,
+    preferred_language: data.preferred_language === 'hi' ? 'hi' : 'en',
+    age_confirmed: Boolean(data.age_confirmed),
+    preferred_categories: pref?.preferred_categories ?? (data.category ? [data.category] : []),
+    employment_preference: data.employment_preference || undefined,
+    shift_preference: data.shift_preference || pref?.preferred_shifts?.[0] || undefined,
+    joining_availability: data.joining_availability || undefined,
+    expected_earnings_inr: data.expected_earnings_inr ?? undefined,
+    expected_earnings_period: data.expected_earnings_period || 'monthly',
+    preferred_radius_km: pref?.preferred_radius_km ?? 15,
+    willing_nearby_areas: data.willing_nearby_areas ?? true,
+    allow_direct_discovery_invites: Boolean(data.allow_direct_discovery_invites),
+    public_profile_opt_in: Boolean(data.public_profile_opt_in),
   };
 }
 
@@ -874,19 +944,34 @@ export async function getLiveEmployerApplicants(employerId?: string): Promise<Li
   });
 }
 
-/** Transition application status via atomic backend RPC */
-export async function setLiveApplicationStatus(applicationId: string, status: AppStatus): Promise<RepositoryResult> {
+/** Transition application status via atomic backend RPC (tries V2 7-stage RPC first, falls back to V1) */
+export async function setLiveApplicationStatus(
+  applicationId: string,
+  status: AppStatus,
+  reason?: string
+): Promise<RepositoryResult> {
   const c = getSupabase();
   if (!c) return { ok: false, error: 'Database not connected.' };
 
   const dbStatus = toDbAppStatus(status);
-  const { error } = await c.rpc('set_application_status', {
+  const { error: v2Err } = await c.rpc('set_application_status_v2', {
     p_application_id: applicationId,
     p_status: dbStatus as any,
+    p_reason: reason || null,
   });
 
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
+  if (!v2Err) return { ok: true };
+
+  if (v2Err.code === 'PGRST202' || v2Err.message?.includes('set_application_status_v2')) {
+    const { error } = await c.rpc('set_application_status', {
+      p_application_id: applicationId,
+      p_status: dbStatus as any,
+    });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  }
+
+  return { ok: false, error: v2Err.message };
 }
 
 /** Fetch jobs for Admin moderation queue */
@@ -1429,5 +1514,252 @@ export async function getLiveEmployerInvitations(jobId?: string): Promise<LiveEm
   }
 
   return data;
+}
+
+// ---------------------------------------------------------------------------
+// FleetWala 2.0 Extended Repository Operations (V2 Interviews, Notes, Safety, Reports)
+// ---------------------------------------------------------------------------
+
+/** Save extended V2 Worker profile columns + preferences safely when supported */
+export async function saveLiveWorkerProfileV2(profile: Partial<WorkerProfile>): Promise<RepositoryResult> {
+  const baseRes = await saveLiveWorkerProfile(profile);
+  if (!baseRes.ok) return baseRes;
+
+  const c = getSupabase();
+  if (!c) return baseRes;
+  const { data: { user } } = await c.auth.getUser();
+  if (!user) return baseRes;
+
+  try {
+    const { data: workerRow } = await c.from('workers').select('id').eq('user_id', user.id).maybeSingle();
+    if (workerRow?.id) {
+      await c
+        .from('workers')
+        .update({
+          postal_code: profile.pincode || null,
+          state_name: profile.state_name || null,
+          phone_e164: profile.phone || null,
+          preferred_language: profile.preferred_language || 'en',
+          age_confirmed: Boolean(profile.age_confirmed),
+          has_driving_licence: Boolean(profile.has_driving_licence),
+          employment_preference: profile.employment_preference || null,
+          shift_preference: profile.shift_preference || null,
+          joining_availability: profile.joining_availability || null,
+          expected_earnings_inr: profile.expected_earnings_inr ?? null,
+          expected_earnings_period: profile.expected_earnings_period || 'monthly',
+          willing_nearby_areas: profile.willing_nearby_areas ?? true,
+          public_profile_opt_in: Boolean(profile.public_profile_opt_in),
+          allow_direct_discovery_invites: Boolean(profile.allow_direct_discovery_invites),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', workerRow.id);
+
+      await c.from('worker_preferences').upsert(
+        {
+          worker_id: workerRow.id,
+          preferred_city: profile.city || null,
+          preferred_radius_km: profile.preferred_radius_km ?? 15,
+          preferred_categories: profile.preferred_categories ?? [],
+          preferred_shifts: profile.shift_preference ? [profile.shift_preference] : [],
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'worker_id' }
+      );
+    }
+  } catch (err) {
+    console.warn('[Repo] Extended V2 worker columns skipped cleanly (awaiting migration 028):', err);
+  }
+
+  return { ok: true };
+}
+
+export async function getLiveWorkerInterviews(): Promise<Interview[]> {
+  const c = getSupabase();
+  if (!c) return [];
+  try {
+    const { data, error } = await c
+      .from('interviews')
+      .select('*, jobs(title), employers(legal_name, display_name)')
+      .order('scheduled_at', { ascending: true });
+    if (error || !data) return [];
+    return data.map((row: any) => ({
+      id: row.id,
+      application_id: row.application_id,
+      job_id: row.job_id,
+      employer_id: row.employer_id,
+      worker_id: row.worker_id,
+      job_title: row.jobs?.title || 'Delivery Role',
+      company: row.employers?.display_name || row.employers?.legal_name || 'Verified Employer',
+      scheduled_at: row.scheduled_at,
+      interview_mode: row.interview_mode,
+      location_or_details: row.location_or_details,
+      interviewer_name: row.interviewer_name,
+      status: row.status,
+      worker_note: row.worker_note,
+      employer_note: row.employer_note,
+      created_at: row.created_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function getLiveEmployerInterviews(employerId?: string): Promise<Interview[]> {
+  const c = getSupabase();
+  if (!c) return [];
+  try {
+    let q = c.from('interviews').select('*, jobs(title)').order('scheduled_at', { ascending: true });
+    if (employerId) q = q.eq('employer_id', employerId);
+    const { data, error } = await q;
+    if (error || !data) return [];
+    return data.map((row: any) => ({
+      id: row.id,
+      application_id: row.application_id,
+      job_id: row.job_id,
+      employer_id: row.employer_id,
+      worker_id: row.worker_id,
+      job_title: row.jobs?.title || 'Delivery Role',
+      candidate_code: `FW-${String(row.worker_id).slice(0, 6).toUpperCase()}`,
+      scheduled_at: row.scheduled_at,
+      interview_mode: row.interview_mode,
+      location_or_details: row.location_or_details,
+      interviewer_name: row.interviewer_name,
+      status: row.status,
+      worker_note: row.worker_note,
+      employer_note: row.employer_note,
+      created_at: row.created_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function scheduleLiveInterview(params: {
+  applicationId: string;
+  scheduledAt: string;
+  mode: string;
+  locationOrDetails: string;
+  interviewerName?: string;
+  note?: string;
+}): Promise<RepositoryResult<{ interviewId: string }>> {
+  const c = getSupabase();
+  if (!c) return { ok: false, error: 'Database not connected.' };
+  const { data, error } = await c.rpc('schedule_interview', {
+    p_application_id: params.applicationId,
+    p_scheduled_at: params.scheduledAt,
+    p_interview_mode: params.mode,
+    p_location_or_details: params.locationOrDetails,
+    p_interviewer_name: params.interviewerName || null,
+    p_employer_note: params.note || null,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, data: { interviewId: data } };
+}
+
+export async function respondToLiveInterview(
+  interviewId: string,
+  action: 'accept' | 'decline' | 'reschedule',
+  workerNote?: string
+): Promise<RepositoryResult> {
+  const c = getSupabase();
+  if (!c) return { ok: false, error: 'Database not connected.' };
+  const { error } = await c.rpc('respond_to_interview', {
+    p_interview_id: interviewId,
+    p_action: action,
+    p_worker_note: workerNote || null,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function updateLiveInterviewOutcome(
+  interviewId: string,
+  status: 'completed' | 'cancelled' | 'no_show' | 'rescheduled',
+  note?: string
+): Promise<RepositoryResult> {
+  const c = getSupabase();
+  if (!c) return { ok: false, error: 'Database not connected.' };
+  const { error } = await c.rpc('update_interview_outcome', {
+    p_interview_id: interviewId,
+    p_status: status,
+    p_note: note || null,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function submitLiveSafetyReport(params: {
+  reportKind: 'job' | 'employer' | 'candidate' | 'message' | 'other';
+  jobId?: string;
+  employerId?: string;
+  reasonCode: string;
+  details: string;
+}): Promise<RepositoryResult<{ reportId: string }>> {
+  const c = getSupabase();
+  if (!c) return { ok: false, error: 'Sign in required to file a safety report.' };
+  const { data: { user } } = await c.auth.getUser();
+  if (!user) return { ok: false, error: 'Please sign in first to submit a report.' };
+
+  const { data: rpcId, error: rpcErr } = await c.rpc('report_entity', {
+    p_report_kind: params.reportKind,
+    p_job_id: params.jobId || null,
+    p_employer_id: params.employerId || null,
+    p_reported_user_id: null,
+    p_reason_code: params.reasonCode,
+    p_details: params.details,
+  });
+  if (!rpcErr) return { ok: true, data: { reportId: rpcId } };
+
+  // Fallback to base user_reports insert before migration 028
+  const { data, error } = await c
+    .from('user_reports')
+    .insert({
+      reporter_id: user.id,
+      job_id: params.jobId || null,
+      details: `[${params.reasonCode}] ${params.details}`,
+    })
+    .select('id')
+    .single();
+  if (error || !data) return { ok: false, error: error?.message || rpcErr.message };
+  return { ok: true, data: { reportId: data.id } };
+}
+
+export async function markAllLiveNotificationsRead(): Promise<RepositoryResult> {
+  const c = getSupabase();
+  if (!c) return { ok: false, error: 'Database not connected.' };
+  const { error } = await c.rpc('mark_all_notifications_read');
+  if (!error) return { ok: true };
+
+  const { data: { user } } = await c.auth.getUser();
+  if (!user) return { ok: false, error: 'Authentication required.' };
+  const { error: updErr } = await c
+    .from('notifications')
+    .update({ read_at: new Date().toISOString() })
+    .eq('user_id', user.id)
+    .is('read_at', null);
+  return updErr ? { ok: false, error: updErr.message } : { ok: true };
+}
+
+export async function submitLiveWorkerAccountRequest(
+  kind: 'data_export' | 'account_deletion',
+  reason?: string
+): Promise<RepositoryResult> {
+  const c = getSupabase();
+  if (!c) return { ok: false, error: 'Database not connected.' };
+  const { data: { user } } = await c.auth.getUser();
+  if (!user) return { ok: false, error: 'Please sign in first.' };
+
+  const { error } = await c.from('worker_account_requests').insert({
+    user_id: user.id,
+    request_kind: kind,
+    reason: reason || null,
+  });
+  if (!error) return { ok: true };
+
+  // Fallback to audited support_tickets queue when table from migration 028 is not yet deployed
+  return submitLiveSupportTicket(
+    kind === 'data_export' ? 'DPDP Data Export Request' : 'Account Deletion Request',
+    reason || `Worker requested ${kind} under DPDP privacy controls.`
+  );
 }
 

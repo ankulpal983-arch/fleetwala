@@ -6,13 +6,14 @@ import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
 import { Shell } from '@/components/shell';
+import { I18nProvider } from '@/lib/i18n';
 import { PilotProvider } from '@/lib/store';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { gate } from '@/lib/supabase';
 
 import { ProtectedAdminRoute, ProtectedEmployerRoute, ProtectedWorkerRoute } from '@/components/route-guards';
-import { FindJobs, JobDetail, SavedJobs } from '@/pages/worker-jobs';
-import { Applications, Messages, Notifications, Profile, SettingsPage, Support } from '@/pages/worker-more';
+import { FindJobs, JobDetail, SavedJobs, WorkerHome } from '@/pages/worker-jobs';
+import { Applications, Interviews, Messages, Notifications, Profile, SettingsPage, Support } from '@/pages/worker-more';
 import { EmployerApplicants, EmployerBilling, EmployerCandidates, EmployerJobs, EmployerOverview, EmployerTeam, EmployerMessages } from '@/pages/employer';
 import { AdminAudit, AdminEmployers, AdminJobs, AdminOverview, AdminSupport } from '@/pages/admin';
 import { Legal, LiveSetup, Welcome } from '@/pages/public';
@@ -65,14 +66,15 @@ function RootIndexRoute() {
   if (session && (roleStatus.isEmployer || roleStatus.employerOrg)) {
     return <Redirect to="/employer" />;
   }
-  return <FindJobs />;
+  return <WorkerHome />;
 }
 
 function Router() {
   const [loc] = useLocation();
   useEffect(() => {
     const titles: Record<string, string> = {
-      '/': 'Find local jobs', '/worker': 'Worker dashboard', '/saved': 'Saved jobs', '/applications': 'My applications',
+      '/': 'Find delivery jobs', '/worker': 'Worker dashboard', '/jobs': 'Search delivery jobs',
+      '/saved': 'Saved jobs', '/applications': 'My applications', '/interviews': 'Interviews',
 
       '/messages': 'Messages', '/notifications': 'Notifications', '/profile': 'My profile',
       '/settings': 'Privacy and settings', '/support': 'Help, grievance and safety',
@@ -134,8 +136,9 @@ function Router() {
         <Switch>
           <Route path="/" component={RootIndexRoute} />
           <Route path="/worker">
-            <ProtectedWorkerRoute><FindJobs /></ProtectedWorkerRoute>
+            <ProtectedWorkerRoute><WorkerHome /></ProtectedWorkerRoute>
           </Route>
+          <Route path="/jobs" component={FindJobs} />
           <Route path="/jobs/:id" component={JobDetail} />
 
           {/* Protected Worker Routes */}
@@ -144,6 +147,9 @@ function Router() {
           </Route>
           <Route path="/applications">
             <ProtectedWorkerRoute><Applications /></ProtectedWorkerRoute>
+          </Route>
+          <Route path="/interviews">
+            <ProtectedWorkerRoute><Interviews /></ProtectedWorkerRoute>
           </Route>
           <Route path="/messages">
             <ProtectedWorkerRoute><Messages /></ProtectedWorkerRoute>
@@ -212,18 +218,20 @@ function RoutedErrorBoundary({ children }: { children: ReactNode }) {
 
 function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <PilotProvider>
-          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-            <AuthProvider>
-              <Router />
-              <Toaster />
-            </AuthProvider>
-          </WouterRouter>
-        </PilotProvider>
-      </TooltipProvider>
-    </QueryClientProvider>
+    <I18nProvider>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <PilotProvider>
+            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+              <AuthProvider>
+                <Router />
+                <Toaster />
+              </AuthProvider>
+            </WouterRouter>
+          </PilotProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
+    </I18nProvider>
   );
 }
 
