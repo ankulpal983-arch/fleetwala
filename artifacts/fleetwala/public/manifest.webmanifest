@@ -1,0 +1,19 @@
+{
+  "name": "FleetWala — Delivery Hiring India",
+  "short_name": "FleetWala",
+  "description": "India's privacy-first, delivery-only hiring platform for riders, packers, dark store associates, and verified logistics employers.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#1A419E",
+  "background_color": "#F6F8FB",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

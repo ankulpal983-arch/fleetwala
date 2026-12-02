@@ -1174,7 +1174,7 @@ export async function getLiveAdminEmployers(): Promise<Employer[] | null> {
 /** Admin review employer verification state */
 export async function adminReviewLiveEmployer(
   employerId: string,
-  decision: 'verified' | 'rejected' | 'suspended',
+  decision: 'verified' | 'info_required' | 'rejected' | 'suspended',
   reason: string
 ): Promise<RepositoryResult> {
   const c = getSupabase();

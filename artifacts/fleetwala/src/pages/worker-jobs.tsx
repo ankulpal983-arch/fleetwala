@@ -772,6 +772,54 @@ export function JobDetail() {
     ? (liveJobsData ?? []).find((j) => j.id === id)
     : state.jobs.find((j) => j.id === id);
 
+  useEffect(() => {
+    const scriptId = 'fw-jobposting-jsonld';
+    document.getElementById(scriptId)?.remove();
+    if (!job || job.status !== 'approved' || !isLiveJob(job)) return;
+
+    const payload = {
+      '@context': 'https://schema.org/',
+      '@type': 'JobPosting',
+      title: job.title,
+      description: job.description,
+      datePosted: job.created_at,
+      validThrough: job.expires_at,
+      employmentType: (job.employment_type || 'FULL_TIME').toUpperCase(),
+      hiringOrganization: {
+        '@type': 'Organization',
+        name: job.company,
+      },
+      jobLocation: {
+        '@type': 'Place',
+        address: {
+          '@type': 'PostalAddress',
+          addressLocality: job.area,
+          addressRegion: job.city,
+          addressCountry: 'IN',
+        },
+      },
+      baseSalary: {
+        '@type': 'MonetaryAmount',
+        currency: 'INR',
+        value: {
+          '@type': 'QuantitativeValue',
+          minValue: job.min_salary,
+          maxValue: job.max_salary,
+          unitText: job.compensation_mode === 'daily' ? 'DAY' : 'MONTH',
+        },
+      },
+    };
+    const script = document.createElement('script');
+    script.id = scriptId;
+    script.type = 'application/ld+json';
+    script.textContent = JSON.stringify(payload);
+    document.head.appendChild(script);
+
+    return () => {
+      document.getElementById(scriptId)?.remove();
+    };
+  }, [job?.id, job?.status]);
+
   if (liveMode && isLoading && !job) {
     return <div className="mx-auto max-w-4xl"><CardSkeleton /></div>;
   }

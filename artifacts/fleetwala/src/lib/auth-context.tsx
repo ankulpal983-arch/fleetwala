@@ -130,6 +130,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.clear();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(SESSION_RESET_EVENT));
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHES' });
+      }
+      if ('caches' in window) {
+        caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => undefined);
+      }
     }
     setAuthError(null);
     setSession(null);
