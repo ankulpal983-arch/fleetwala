@@ -547,12 +547,21 @@ export function AdminReports() {
     if (!c) { setLoading(false); return; }
     setLoading(true);
     const { data, error } = await c
-      .from('safety_reports')
-      .select('id, report_kind, reason_code, details, status, created_at')
+      .from('user_reports')
+      .select('id, report_kind, reason_code, details, status, resolution_note, created_at')
       .order('created_at', { ascending: false })
       .limit(100);
     if (!error && Array.isArray(data)) {
-      setReports(data);
+      setReports(
+        data.map((r: any) => ({
+          id: r.id,
+          report_kind: r.report_kind || 'job',
+          reason_code: r.reason_code || 'user_report',
+          details: r.details,
+          status: r.status || 'open',
+          created_at: r.created_at,
+        }))
+      );
     } else {
       const { data: legacy } = await c
         .from('user_reports')
@@ -584,12 +593,19 @@ export function AdminReports() {
   const updateReportStatus = async (id: string, status: string) => {
     const c = getSupabase();
     if (!c) return;
-    const { error } = await c.from('safety_reports').update({ status }).eq('id', id);
+    const { error } = await c.rpc('admin_resolve_report', {
+      p_report_id: id,
+      p_status: status as any,
+      p_resolution_note: `Status updated to ${status} via Trust & Safety console`,
+    });
     if (error) {
-      toast({ title: 'Could not update report', description: error.message, variant: 'destructive' });
-      return;
+      const { error: fallbackErr } = await c.from('user_reports').update({ status }).eq('id', id);
+      if (fallbackErr) {
+        toast({ title: 'Could not update report', description: fallbackErr.message, variant: 'destructive' });
+        return;
+      }
     }
-    toast({ title: `Report marked ${status}` });
+    toast({ title: `Report marked ${status.replace('_', ' ')}` });
     loadReports();
   };
 
@@ -608,7 +624,7 @@ export function AdminReports() {
       ) : (
         <div className="space-y-3">
           {reports.map((r) => (
-            <article key={r.id} className="rounded-xl border bg-card p-4 space-y-2 shadow-xs">
+            <article key={r.id} className="rounded-xl border bg-card p-4 space-y-2 shadow-xs" data-testid={`card-report-${r.id}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="rounded bg-destructive/10 px-2 py-0.5 text-[11px] font-bold uppercase text-destructive">
@@ -617,12 +633,12 @@ export function AdminReports() {
                   <span className="text-xs text-muted-foreground">{ago(r.created_at)}</span>
                 </div>
                 <Select value={r.status} onValueChange={(v) => updateReportStatus(r.id, v)}>
-                  <SelectTrigger className="w-36 h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="w-36 h-8 text-xs" data-testid={`select-report-status-${r.id}`}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="open">Open</SelectItem>
-                    <SelectItem value="investigating">Investigating</SelectItem>
-                    <SelectItem value="action_taken">Action Taken</SelectItem>
-                    <SelectItem value="dismissed">Dismissed</SelectItem>
+                    <SelectItem value="in_progress">In progress</SelectItem>
+                    <SelectItem value="resolved">Resolved</SelectItem>
+                    <SelectItem value="closed">Closed</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

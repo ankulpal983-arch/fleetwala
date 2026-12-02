@@ -87,7 +87,8 @@ export function useWorkerLiveState() {
     ? (liveDailyUsage ?? 0)
     : state.applications.filter((a) => istDay(a.created_at) === today && a.status !== 'withdrawn').length;
 
-  return { activeLive, uid, profile, applications, appsMap, savedIds, usageToday };
+  const hasLiveProfile = Boolean(liveProfile);
+  return { activeLive, hasLiveProfile, uid, profile, applications, appsMap, savedIds, usageToday };
 }
 
 export function WorkerHome() {
@@ -309,7 +310,7 @@ export function FindJobs() {
   const { lang } = useI18n();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { activeLive, uid, profile: p, appsMap: myApps, savedIds, usageToday } = useWorkerLiveState();
+  const { activeLive, hasLiveProfile, uid, profile: p, appsMap: myApps, savedIds, usageToday } = useWorkerLiveState();
 
   const initialParams = useMemo(() => {
     if (typeof window === 'undefined') return new URLSearchParams();
@@ -317,7 +318,7 @@ export function FindJobs() {
   }, []);
 
   const [q, setQ] = useState(initialParams.get('q') ?? '');
-  const [city, setCity] = useState(initialParams.get('city') || p.city || 'All');
+  const [city, setCity] = useState(initialParams.get('city') || 'All');
   const [area, setArea] = useState('any');
   const [radius, setRadius] = useState(String(DEFAULT_RADIUS_KM));
   const [cats, setCats] = useState<string[]>(() => {
@@ -340,10 +341,10 @@ export function FindJobs() {
   const [cityTouched, setCityTouched] = useState(Boolean(initialParams.get('city')));
 
   useEffect(() => {
-    if (!cityTouched && p.city && city === 'All') {
+    if (!cityTouched && (!activeLive || hasLiveProfile) && p.city) {
       setCity(p.city);
     }
-  }, [p.city, cityTouched]);
+  }, [p.city, cityTouched, activeLive, hasLiveProfile]);
 
   const { data: liveJobsData, isLoading: jobsLoading } = useQuery({
     queryKey: ['live-jobs'],

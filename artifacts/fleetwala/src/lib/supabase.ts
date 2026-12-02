@@ -32,10 +32,29 @@ const rawLive =
   (typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_ENABLE_LIVE : undefined) ||
   getEnvVar('VITE_ENABLE_LIVE');
 
+const rawIsolatedOnly =
+  (typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_ISOLATED_LOCAL_ONLY : undefined) ||
+  (typeof process !== 'undefined' && process.env ? process.env.VITE_ISOLATED_LOCAL_ONLY : undefined);
+
+const isDevBuild = Boolean(typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV);
+
 const url = rawUrl;
 const key = rawKey;
 
-export const supabaseConfigured = Boolean(url && key && !url.includes('YOUR-STAGING-PROJECT'));
+const isolatedViolation =
+  isDevBuild &&
+  rawIsolatedOnly === 'true' &&
+  (!url ||
+    url.includes('jigbzsaaowtyaqhreplg') ||
+    (!url.startsWith('http://127.0.0.1') && !url.startsWith('http://localhost')));
+
+if (isolatedViolation) {
+  throw new Error(
+    `[ISOLATION GUARD] Refusing to connect dev environment to non-local Supabase URL (${url || 'unset'}) while VITE_ISOLATED_LOCAL_ONLY=true.`
+  );
+}
+
+export const supabaseConfigured = Boolean(!isolatedViolation && url && key && !url.includes('YOUR-STAGING-PROJECT'));
 export const liveRequested = rawLive === 'true';
 /** Live mode only when explicitly enabled AND Supabase is configured. */
 export const liveMode = liveRequested && supabaseConfigured;

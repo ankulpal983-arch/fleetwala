@@ -33,6 +33,9 @@ export default defineConfig(async ({ mode }) => {
       'import.meta.env.VITE_API_URL': JSON.stringify(
         env.VITE_API_URL || process.env.VITE_API_URL || '',
       ),
+      'import.meta.env.VITE_ISOLATED_LOCAL_ONLY': JSON.stringify(
+        env.VITE_ISOLATED_LOCAL_ONLY || process.env.VITE_ISOLATED_LOCAL_ONLY || 'false',
+      ),
     },
     plugins: [
       react(),

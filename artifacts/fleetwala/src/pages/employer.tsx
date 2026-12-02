@@ -354,7 +354,7 @@ const toForm = (j?: Job): JobForm => ({
   employment_type: j?.employment_type ?? 'full_time',
   delivery_mode: j?.delivery_mode ?? 'motorcycle',
   city: j?.city || 'Delhi NCR',
-  area: j?.area || '',
+  area: j?.area || getLocalitiesForCity(j?.city || 'Delhi NCR')[0] || 'Dwarka',
   reporting_hub: j?.reporting_hub ?? '',
   compensation_mode: j?.compensation_mode ?? 'monthly',
   min_salary: j ? String(j.min_salary) : '16000',
@@ -832,14 +832,40 @@ function JobDialog({
             <Button
               variant="outline"
               disabled={isSavingDraft || isSubmitting || !deliveryAllowed}
-              onClick={form.handleSubmit((v) => save(v, false))}
+              onClick={form.handleSubmit((v) => save(v, false), (errs) => {
+                const firstKey = Object.keys(errs)[0];
+                const stepMap: Record<string, number> = {
+                  title: 1, delivery_category: 1, employment_type: 1,
+                  city: 2, area: 2,
+                  delivery_mode: 3, vehicle: 3,
+                  min_salary: 4, max_salary: 4,
+                  shift: 5, experience: 5, openings: 5, expires_at: 5,
+                  description: 7,
+                };
+                if (firstKey && stepMap[firstKey]) setStep(stepMap[firstKey]);
+                const firstMsg = (errs as Record<string, { message?: string }>)[firstKey]?.message || 'Complete required fields cleanly.';
+                toast({ title: 'Validation needed', description: firstMsg, variant: 'destructive' });
+              })}
               data-testid="button-save-draft"
             >
               {isSavingDraft ? 'Saving...' : 'Save Draft'}
             </Button>
             <Button
               disabled={isSavingDraft || isSubmitting || !deliveryAllowed}
-              onClick={form.handleSubmit((v) => save(v, true))}
+              onClick={form.handleSubmit((v) => save(v, true), (errs) => {
+                const firstKey = Object.keys(errs)[0];
+                const stepMap: Record<string, number> = {
+                  title: 1, delivery_category: 1, employment_type: 1,
+                  city: 2, area: 2,
+                  delivery_mode: 3, vehicle: 3,
+                  min_salary: 4, max_salary: 4,
+                  shift: 5, experience: 5, openings: 5, expires_at: 5,
+                  description: 7,
+                };
+                if (firstKey && stepMap[firstKey]) setStep(stepMap[firstKey]);
+                const firstMsg = (errs as Record<string, { message?: string }>)[firstKey]?.message || 'Complete required fields cleanly.';
+                toast({ title: 'Validation needed', description: firstMsg, variant: 'destructive' });
+              })}
               data-testid="button-submit-job"
             >
               {isSubmitting ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Send className="mr-1.5 h-4 w-4" />}
