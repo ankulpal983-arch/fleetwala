@@ -14,7 +14,11 @@ import { gate } from '@/lib/supabase';
 import { ProtectedAdminRoute, ProtectedEmployerRoute, ProtectedWorkerRoute } from '@/components/route-guards';
 import { FindJobs, JobDetail, SavedJobs, WorkerHome } from '@/pages/worker-jobs';
 import { Applications, Interviews, Messages, Notifications, Profile, SettingsPage, Support } from '@/pages/worker-more';
-import { EmployerApplicants, EmployerBilling, EmployerCandidates, EmployerJobs, EmployerOverview, EmployerTeam, EmployerMessages } from '@/pages/employer';
+import {
+  EmployerApplicants, EmployerBilling, EmployerCandidates, EmployerCompanyProfile,
+  EmployerInterviews, EmployerJobs, EmployerMessages, EmployerNotifications,
+  EmployerOverview, EmployerTeam,
+} from '@/pages/employer';
 import { AdminAudit, AdminEmployers, AdminJobs, AdminOverview, AdminSupport } from '@/pages/admin';
 import { Legal, LiveSetup, Welcome } from '@/pages/public';
 import { PrivacyPage, TermsPage, SupportPage, HelpPage } from '@/pages/legal';
@@ -81,6 +85,8 @@ function Router() {
       '/contact': 'Contact support', '/help': 'Help center', '/faq': 'Frequently asked questions',
       '/employer': 'Hiring overview', '/employer/jobs': 'Manage jobs',
       '/employer/applicants': 'Applicants', '/employer/candidates': 'Candidate discovery',
+      '/employer/interviews': 'Employer interviews', '/employer/notifications': 'Employer notifications',
+      '/employer/company': 'Company profile',
       '/employer/billing': 'Billing policy', '/employer/team': 'Employer team',
       '/employer/messages': 'Employer messages',
       '/admin': 'Trust overview', '/admin/jobs': 'Job moderation',
@@ -185,6 +191,15 @@ function Router() {
           </Route>
           <Route path="/employer/messages">
             <ProtectedEmployerRoute><EmployerMessages /></ProtectedEmployerRoute>
+          </Route>
+          <Route path="/employer/interviews">
+            <ProtectedEmployerRoute><EmployerInterviews /></ProtectedEmployerRoute>
+          </Route>
+          <Route path="/employer/notifications">
+            <ProtectedEmployerRoute><EmployerNotifications /></ProtectedEmployerRoute>
+          </Route>
+          <Route path="/employer/company">
+            <ProtectedEmployerRoute><EmployerCompanyProfile /></ProtectedEmployerRoute>
           </Route>
 
           {/* Protected Admin Routes */}

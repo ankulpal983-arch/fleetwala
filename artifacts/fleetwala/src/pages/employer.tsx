@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Briefcase, CreditCard, Lock, Pencil, Plus, Send, Trash2, UserPlus, Users, UsersRound, Pause, Play, XCircle, ListChecks, Loader2, AlertCircle, MessageSquare, Mail, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle, Bell, Bookmark, BookmarkCheck, Briefcase, Building2, CalendarClock,
+  CheckCheck, Copy, CreditCard, Kanban, ListChecks, Loader2, Lock, Mail, MessageSquare,
+  Pause, Pencil, PhoneOff, Play, Plus, Search, Send, ShieldCheck, StickyNote,
+  Trash2, UserPlus, Users, UsersRound, XCircle,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -12,25 +17,38 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { EmptyState, Monogram, PageHeader, SampleTag, Stat, StatusPill } from '@/components/common';
-import { CATEGORIES, CITIES, CITY_NAMES, EXPERIENCE, PILOT_EMPLOYER_ID, SHIFTS, VEHICLES } from '@/lib/fixtures';
+import { EmptyState, Monogram, PageHeader, Stat, StatusPill } from '@/components/common';
+import { EXPERIENCE, PILOT_EMPLOYER_ID, SHIFTS, VEHICLES } from '@/lib/fixtures';
+import { ALL_CITIES, getLocalitiesForCity, getStateForCity, locationMatchesQuery } from '@/lib/locations';
+import {
+  DELIVERY_CATEGORIES, DELIVERY_MODES, EMPLOYER_BUSINESS_KINDS, EMPLOYMENT_TYPES,
+  deliveryCategoryLabel, detectSuspiciousListingClaims, isDeliveryJobAllowed,
+  mapDeliveryCodeToLegacy, mapLegacyCategoryToV2, type DeliveryCategoryCode,
+} from '@/lib/taxonomy';
+import { evaluateJobMatch } from '@/lib/matching';
 import { usePilot, type JobInput } from '@/lib/store';
 import { ago, istDate, istStamp, salaryRange } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { AppStatus, Candidate, Job, JobCategory, JobStatus, TeamMember, Thread } from '@/lib/types';
+import type {
+  AppStatus, Candidate, EmployerStatus, Interview, Job, JobCategory,
+  JobStatus, Notice, ScreeningQuestion, TeamMember, Thread, WorkerProfile,
+} from '@/lib/types';
 import { liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import {
-  discoverLiveCandidates, getLiveEmployerOrg, createLiveJobDraft,
-  updateLiveJobDraft, submitLiveJobDraft, getLiveEmployerJobs, getLiveEmployerApplicants,
-  setLiveApplicationStatus, type LiveApplicant, createLiveCandidateInvitation,
-  createLiveApplicationInvitation, updateLiveEmployerJobState, getLiveConversations,
-  sendLiveMessage
+  createLiveApplicationInvitation, createLiveCandidateInvitation, createLiveJobDraft,
+  discoverLiveCandidates, getLiveConversations, getLiveEmployerApplicants,
+  getLiveEmployerInterviews, getLiveEmployerJobs, getLiveEmployerOrg,
+  getLiveNotifications, markAllLiveNotificationsRead, markLiveNotificationRead,
+  scheduleLiveInterview, sendLiveMessage, setLiveApplicationStatus, submitLiveJobDraft,
+  updateLiveEmployerJobState, updateLiveInterviewOutcome, updateLiveJobDraft,
+  type LiveApplicant,
 } from '@/lib/repo';
 
 function useEmployer() {
@@ -40,34 +58,36 @@ function useEmployer() {
   const [liveOrg, setLiveOrg] = useState<{ id: string; legal_name: string; employer_type: string; verification_state: string; role?: string } | null>(null);
   const [liveJobs, setLiveJobs] = useState<Job[] | null>(null);
   const [liveApplicants, setLiveApplicants] = useState<LiveApplicant[] | null>(null);
+  const [liveInterviews, setLiveInterviews] = useState<Interview[] | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refreshLive = () => {
     if (liveMode && session) {
       setLoading(true);
-      getLiveEmployerOrg().then((org) => {
-        setLiveOrg(org);
-        if (org) {
-          Promise.all([
-            getLiveEmployerJobs(org.id),
-            getLiveEmployerApplicants(org.id),
-          ]).then(([j, a]) => {
-            setLiveJobs(j ?? []);
-            setLiveApplicants(a ?? []);
+      getLiveEmployerOrg()
+        .then((org) => {
+          setLiveOrg(org);
+          if (org) {
+            Promise.all([
+              getLiveEmployerJobs(org.id),
+              getLiveEmployerApplicants(org.id),
+              getLiveEmployerInterviews(org.id),
+            ])
+              .then(([j, a, iv]) => {
+                setLiveJobs(j ?? []);
+                setLiveApplicants(a ?? []);
+                setLiveInterviews(iv ?? []);
+                setLoading(false);
+              })
+              .catch(() => setLoading(false));
+          } else {
+            setLiveJobs([]);
+            setLiveApplicants([]);
+            setLiveInterviews([]);
             setLoading(false);
-          }).catch((err) => {
-            console.warn('[useEmployer] jobs/applicants fetch error:', err);
-            setLoading(false);
-          });
-        } else {
-          setLiveJobs([]);
-          setLiveApplicants([]);
-          setLoading(false);
-        }
-      }).catch((err) => {
-        console.warn('[useEmployer] getLiveEmployerOrg error:', err);
-        setLoading(false);
-      });
+          }
+        })
+        .catch(() => setLoading(false));
     } else {
       setLoading(false);
     }
@@ -75,16 +95,29 @@ function useEmployer() {
 
   useEffect(() => {
     refreshLive();
-  }, [session]);
+  }, [session?.user?.id]);
 
   if (liveMode && session) {
     const orgName = liveOrg?.legal_name || roleStatus?.employerOrg?.legal_name || 'My Organization';
-    const orgStatus = (liveOrg?.verification_state === 'verified' ? 'verified' : liveOrg?.verification_state === 'suspended' ? 'suspended' : 'unverified') as any;
+    const rawState = liveOrg?.verification_state;
+    const orgStatus: EmployerStatus =
+      rawState === 'verified'
+        ? 'verified'
+        : rawState === 'suspended'
+          ? 'suspended'
+          : rawState === 'info_required'
+            ? 'info_required'
+            : rawState === 'rejected'
+              ? 'rejected'
+              : 'unverified';
     return {
       ...p,
       jobs: liveJobs ?? [],
       apps: liveApplicants ?? [],
-      employer: liveOrg ? { id: liveOrg.id, name: orgName, city: 'India', kind: liveOrg.employer_type, status: orgStatus, joined: '' } : undefined,
+      interviews: liveInterviews ?? [],
+      employer: liveOrg
+        ? { id: liveOrg.id, name: orgName, city: 'India', kind: liveOrg.employer_type, status: orgStatus, joined: '' }
+        : undefined,
       liveOrg,
       orgName,
       isLive: true,
@@ -97,405 +130,768 @@ function useEmployer() {
   const jobIds = new Set(jobs.map((j) => j.id));
   const apps = p.state.applications.filter((a) => jobIds.has(a.job_id));
   const employer = p.state.employers.find((e) => e.id === PILOT_EMPLOYER_ID);
-  return { ...p, jobs, apps, employer, liveOrg: null, orgName: roleStatus?.employerOrg?.legal_name || 'My Organization', isLive: false, loading: false, refreshLive: () => {} };
+  return {
+    ...p,
+    jobs,
+    apps,
+    interviews: [] as Interview[],
+    employer,
+    liveOrg: null,
+    orgName: roleStatus?.employerOrg?.legal_name || 'My Organization',
+    isLive: false,
+    loading: false,
+    refreshLive: () => {},
+  };
+}
+
+function OrgRequiredBanner() {
+  return (
+    <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-xs text-destructive" role="alert">
+      <div className="flex items-start gap-2.5">
+        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+        <div>
+          <p className="font-semibold text-sm">Employer profile required</p>
+          <p className="mt-0.5 text-muted-foreground">Complete your employer workspace setup to create delivery jobs and manage applicants.</p>
+        </div>
+      </div>
+      <Link href="/onboarding/employer" className="inline-flex h-8 items-center rounded-md bg-destructive px-3 font-medium text-destructive-foreground" data-testid="link-complete-employer-onboarding">
+        Complete Setup
+      </Link>
+    </div>
+  );
 }
 
 export function EmployerOverview() {
-  const { jobs, apps, employer, liveOrg, orgName, isLive, loading } = useEmployer();
-  const by = (s: string) => apps.filter((a) => a.status === s).length;
+  const { jobs, apps, interviews, employer, liveOrg, orgName, isLive, loading } = useEmployer();
+  const [dateRange, setDateRange] = useState<'today' | '7d' | '30d' | 'all'>('30d');
+
+  const filteredApps = useMemo(() => {
+    if (dateRange === 'all') return apps;
+    const days = dateRange === 'today' ? 1 : dateRange === '7d' ? 7 : 30;
+    const cutoff = Date.now() - days * 86400000;
+    return apps.filter((a) => new Date(a.created_at).getTime() >= cutoff);
+  }, [apps, dateRange]);
+
+  const by = (s: AppStatus) => filteredApps.filter((a) => a.status === s).length;
   const funnel: [string, number][] = [
-    ['Applied', apps.length],
-    ['Viewed', apps.filter((a) => a.history.some((h) => h.status === 'viewed')).length],
-    ['Shortlisted', apps.filter((a) => a.history.some((h) => h.status === 'shortlisted')).length],
-    ['Hired', by('hired')]
+    ['Applied', filteredApps.length],
+    ['Viewed', filteredApps.filter((a) => a.status === 'viewed' || a.history.some((h) => h.status === 'viewed')).length],
+    ['Shortlisted', filteredApps.filter((a) => ['shortlisted', 'interview_scheduled', 'selected', 'hired', 'joined'].includes(a.status)).length],
+    ['Interview', filteredApps.filter((a) => ['interview_scheduled', 'selected', 'hired', 'joined'].includes(a.status)).length],
+    ['Selected / Hired', filteredApps.filter((a) => ['selected', 'hired', 'joined'].includes(a.status)).length],
+    ['Joined', by('joined')],
   ];
   const max = Math.max(1, funnel[0][1]);
+
   return (
-    <div>
-      {isLive && !loading && !liveOrg && (
-        <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-xs text-destructive" role="alert">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-sm">Employer profile required</p>
-              <p className="mt-0.5 text-muted-foreground">Complete your employer workspace setup to manage listings, create jobs, and review applicants.</p>
-            </div>
+    <div className="space-y-6">
+      {isLive && !loading && !liveOrg && <OrgRequiredBanner />}
+
+      <PageHeader
+        eyebrow={`${orgName} · employer`}
+        title="Hiring overview"
+        description={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            Verification: <StatusPill status={employer?.status ?? 'unverified'} />
+            <span className="text-xs text-muted-foreground">· {interviews.filter((i) => i.status === 'scheduled' || i.status === 'accepted').length} upcoming interviews</span>
+          </span>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={dateRange} onValueChange={(v) => setDateRange(v as typeof dateRange)}>
+              <SelectTrigger className="h-9 w-[135px] text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="today">Today</SelectItem>
+                <SelectItem value="7d">Last 7 days</SelectItem>
+                <SelectItem value="30d">Last 30 days</SelectItem>
+                <SelectItem value="all">All time</SelectItem>
+              </SelectContent>
+            </Select>
+            <Link href="/employer/jobs" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground" data-testid="link-post-job">
+              <Plus className="h-4 w-4" /> Post Delivery Job
+            </Link>
           </div>
-          <Link href="/onboarding/employer" className="inline-flex h-8 items-center rounded-md bg-destructive px-3 font-medium text-destructive-foreground hover:bg-destructive/90" data-testid="link-complete-employer-onboarding">
-            Complete Setup
-          </Link>
-        </div>
-      )}
-      <PageHeader eyebrow={`${orgName} · employer`} title="Hiring overview"
-        description={<span className="inline-flex items-center gap-2">Verification: <StatusPill status={employer?.status ?? 'unverified'} /></span>}
-        actions={<Link href="/employer/jobs" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" data-testid="link-post-job"><Plus className="h-4 w-4" />Post a job</Link>} />
+        }
+      />
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Live jobs" value={jobs.filter((j) => j.status === 'approved').length} hint={`${jobs.filter((j) => j.status === 'pending').length} awaiting review`} testId="stat-live-jobs" />
-        <Stat label="New applicants" value={by('applied')} hint="Not yet viewed" />
-        <Stat label="Shortlisted" value={by('shortlisted')} />
-        <Stat label="Hired" value={by('hired')} hint={isLive ? "Live" : "Confirmed"} />
+        <Stat label="Live jobs" value={jobs.filter((j) => j.status === 'approved').length} hint={`${jobs.filter((j) => j.status === 'pending').length} in moderation`} testId="stat-live-jobs" />
+        <Stat label="New applicants" value={by('applied')} hint={`Selected range (${dateRange})`} />
+        <Stat label="Shortlisted & Int." value={by('shortlisted') + by('interview_scheduled')} hint="Active discussions" />
+        <Stat label="Hired / Joined" value={by('hired') + by('joined')} hint={isLive ? 'Live funnel' : 'Pilot funnel'} />
       </div>
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.3fr_1fr]">
-        <section className="rounded-2xl border bg-card p-5">
-          <h2 className="font-bold">Applicant funnel</h2>
+
+      <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
+        <section className="rounded-2xl border bg-card p-5 shadow-xs">
+          <h2 className="font-bold">7-Stage Hiring Conversion Funnel</h2>
           <div className="mt-4 space-y-3">
             {funnel.map(([k, v]) => (
-              <div key={k} className="grid grid-cols-[90px_1fr_32px] items-center gap-3 text-sm">
+              <div key={k} className="grid grid-cols-[110px_1fr_36px] items-center gap-3 text-xs sm:text-sm">
                 <span className="text-muted-foreground">{k}</span>
-                <div className="h-6 overflow-hidden rounded bg-muted"><div className="h-full origin-left bg-primary transition-transform duration-700" style={{ transform: `scaleX(${v / max})` }} /></div>
+                <div className="h-5 overflow-hidden rounded bg-muted">
+                  <div className="h-full origin-left bg-primary transition-transform duration-500" style={{ transform: `scaleX(${v / max})` }} />
+                </div>
                 <span className="text-right font-mono font-bold">{v}</span>
               </div>
             ))}
           </div>
         </section>
-        <section className="rounded-2xl border bg-card p-5">
-          <h2 className="font-bold">Latest applicants</h2>
+
+        <section className="rounded-2xl border bg-card p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold">Latest Applicants</h2>
+            <Link href="/employer/applicants" className="text-xs font-semibold text-primary underline">Open Pipeline →</Link>
+          </div>
           <ul className="mt-3 divide-y text-sm">
-            {[...apps].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)).slice(0, 5).map((a) => (
-              <li key={a.id} className="flex items-center justify-between py-2.5">
-                <span>
-                  <span className="font-mono font-semibold">
-                    {'candidate_code' in a ? (a as any).candidate_code : (a.candidate_id === 'me' ? 'Worker' : a.candidate_id.toUpperCase())}
+            {[...filteredApps].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)).slice(0, 6).map((a) => (
+              <li key={a.id} className="flex items-center justify-between py-2.5 gap-2">
+                <span className="min-w-0">
+                  <span className="font-mono font-semibold text-xs block">
+                    {'candidate_code' in a ? (a as LiveApplicant).candidate_code : (a.candidate_id === 'me' ? 'Worker' : a.candidate_id.toUpperCase())}
                   </span>
-                  <span className="block text-xs text-muted-foreground">
-                    {'job_title' in a ? (a as any).job_title : jobs.find((j) => j.id === a.job_id)?.title}
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {'job_title' in a ? (a as LiveApplicant).job_title : jobs.find((j) => j.id === a.job_id)?.title}
                   </span>
                 </span>
                 <StatusPill status={a.status} />
               </li>
             ))}
-            {apps.length === 0 && <li className="py-4 text-center text-xs text-muted-foreground">No applicants yet.</li>}
+            {filteredApps.length === 0 && <li className="py-6 text-center text-xs text-muted-foreground">No applicants in this date window.</li>}
           </ul>
-          <Link href="/employer/applicants" className="mt-3 inline-block text-sm font-medium text-primary underline">Review all</Link>
         </section>
       </div>
     </div>
   );
 }
 
+const JOB_TEMPLATES = [
+  {
+    name: '2W E-Commerce Rider',
+    title: 'E-Commerce Delivery Executive (Two-Wheeler)',
+    delivery_category: 'ecommerce_delivery',
+    employment_type: 'full_time',
+    delivery_mode: 'motorcycle',
+    min_salary: '18000',
+    max_salary: '25000',
+    fuel_allowance: true,
+    licence_required: true,
+    description: 'Deliver prepaid & COD parcels cleanly across designated hub zones with timely daily route completion and digital POD.',
+  },
+  {
+    name: 'Quick-Commerce Dark Store Associate',
+    title: 'Dark Store Order Associate & Dispatch Runner',
+    delivery_category: 'last_mile_associate',
+    employment_type: 'full_time',
+    delivery_mode: 'walking',
+    min_salary: '15000',
+    max_salary: '19000',
+    fuel_allowance: false,
+    licence_required: false,
+    description: 'Pick, scan, pack, and dispatch grocery and quick-commerce customer crates inside the dark store hub cleanly.',
+  },
+  {
+    name: 'Company EV Fleet Rider',
+    title: 'Company EV Delivery Rider (No Own Bike Needed)',
+    delivery_category: 'ev_delivery',
+    employment_type: 'full_time',
+    delivery_mode: 'ev_two_wheeler',
+    min_salary: '17000',
+    max_salary: '24000',
+    fuel_allowance: true,
+    licence_required: false,
+    description: 'Company provides EV two-wheeler and charging dock at the hub. Immediate weekly payout and safety gear provided.',
+  },
+  {
+    name: 'Mini-Van / LCV Driver',
+    title: 'Commercial Van / Hub Delivery Driver',
+    delivery_category: 'lcv_driver',
+    employment_type: 'full_time',
+    delivery_mode: 'lcv',
+    min_salary: '22000',
+    max_salary: '30000',
+    fuel_allowance: true,
+    licence_required: true,
+    description: 'Intra-city spoke-to-hub parcel movement using commercial LCV / Cargo Van with morning shift reporting.',
+  },
+];
+
 const jobSchema = z.object({
-  title: z.string().trim().min(4, 'Title is too short').max(60),
-  category: z.enum(['Delivery', 'Pickup-Drop', 'Warehouse', 'Hub']),
+  title: z.string().trim().min(4, 'Title is too short').max(80),
+  delivery_category: z.string().min(1),
+  employment_type: z.string().min(1),
+  delivery_mode: z.string().min(1),
   city: z.string().min(1),
   area: z.string().min(1, 'Choose an area'),
-  min_salary: z.string().regex(/^\d{4,6}$/, 'Monthly amount in rupees'),
-  max_salary: z.string().regex(/^\d{4,6}$/, 'Monthly amount in rupees'),
+  reporting_hub: z.string().optional(),
+  compensation_mode: z.enum(['monthly', 'daily', 'per_order']),
+  min_salary: z.string().regex(/^\d{3,6}$/, 'Enter amount in rupees'),
+  max_salary: z.string().regex(/^\d{3,6}$/, 'Enter amount in rupees'),
+  daily_pay_inr: z.string().optional(),
+  per_order_pay_inr: z.string().optional(),
+  incentive_summary: z.string().optional(),
+  deductions_note: z.string().optional(),
   shift: z.string().min(1),
   vehicle: z.string().min(1),
   experience: z.string().min(1),
   openings: z.string().regex(/^\d{1,3}$/, 'Number of openings'),
   expires_at: z.string().min(1, 'Pick a closing date'),
+  company_vehicle_provided: z.boolean(),
   fuel_allowance: z.boolean(),
   licence_required: z.boolean(),
-  description: z.string().trim().min(10, 'Describe the work in at least 10 characters').max(1200)
-    .refine((v) => !/(deposit|registration fee|pay to join)/i.test(v), 'Listings cannot ask workers for money'),
-}).refine((v) => Number(v.max_salary) >= Number(v.min_salary), { path: ['max_salary'], message: 'Must be at least the minimum' });
+  fresher_friendly: z.boolean(),
+  interview_mode: z.enum(['in_person', 'phone', 'video', 'hub_walkin']),
+  interview_location: z.string().optional(),
+  screening_question_1: z.string().optional(),
+  screening_question_2: z.string().optional(),
+  description: z.string().trim().min(10, 'Describe the work in at least 10 characters').max(1500),
+}).refine((v) => Number(v.max_salary) >= Number(v.min_salary), { path: ['max_salary'], message: 'Max pay must be >= Min pay' });
+
 type JobForm = z.infer<typeof jobSchema>;
 
 const toForm = (j?: Job): JobForm => ({
-  title: j?.title ?? '', category: (j?.category && ['Delivery', 'Pickup-Drop', 'Warehouse', 'Hub'].includes(j.category) ? j.category : 'Delivery') as 'Delivery' | 'Pickup-Drop' | 'Warehouse' | 'Hub', city: j?.city ?? 'Bengaluru', area: j?.area ?? '',
-  min_salary: j ? String(j.min_salary) : '', max_salary: j ? String(j.max_salary) : '', shift: j?.shift ?? SHIFTS[1],
-  vehicle: j?.vehicle ?? VEHICLES[0], experience: j?.experience ?? EXPERIENCE[0], openings: j ? String(j.openings) : '1',
+  title: j?.title ?? '',
+  delivery_category: j?.delivery_category ?? mapLegacyCategoryToV2(j?.category),
+  employment_type: j?.employment_type ?? 'full_time',
+  delivery_mode: j?.delivery_mode ?? 'motorcycle',
+  city: j?.city || 'Delhi NCR',
+  area: j?.area || '',
+  reporting_hub: j?.reporting_hub ?? '',
+  compensation_mode: j?.compensation_mode ?? 'monthly',
+  min_salary: j ? String(j.min_salary) : '16000',
+  max_salary: j ? String(j.max_salary) : '24000',
+  daily_pay_inr: j?.daily_pay_inr ? String(j.daily_pay_inr) : '',
+  per_order_pay_inr: j?.per_order_pay_inr ? String(j.per_order_pay_inr) : '',
+  incentive_summary: j?.incentive_summary ?? '',
+  deductions_note: j?.deductions_note ?? '',
+  shift: j?.shift ?? SHIFTS[1],
+  vehicle: j?.vehicle ?? VEHICLES[0],
+  experience: j?.experience ?? EXPERIENCE[0],
+  openings: j ? String(j.openings) : '2',
   expires_at: (j?.expires_at ?? new Date(Date.now() + 21 * 86400000).toISOString()).slice(0, 10),
-  fuel_allowance: j?.fuel_allowance ?? false, licence_required: j?.licence_required ?? false, description: j?.description ?? '',
+  company_vehicle_provided: j?.company_vehicle_provided ?? false,
+  fuel_allowance: j?.fuel_allowance ?? false,
+  licence_required: j?.licence_required ?? false,
+  fresher_friendly: j?.fresher_friendly ?? true,
+  interview_mode: j?.interview_mode ?? 'hub_walkin',
+  interview_location: j?.interview_location ?? '',
+  screening_question_1: j?.screening_questions?.[0]?.question ?? '',
+  screening_question_2: j?.screening_questions?.[1]?.question ?? '',
+  description: j?.description ?? '',
 });
 
-function JobDialog({ open, onOpenChange, job, orgId, orgName, onSuccess }: { open: boolean; onOpenChange: (o: boolean) => void; job?: Job; orgId?: string; orgName?: string; onSuccess?: () => void }) {
+const WIZARD_STEPS = [
+  '1. Role & Taxonomy',
+  '2. Hub Location',
+  '3. Vehicle & DL',
+  '4. Pay & Fuel',
+  '5. Shift & Slots',
+  '6. Screening & Interview',
+  '7. Preview & Save',
+];
+
+function JobDialog({
+  open,
+  onOpenChange,
+  job,
+  orgId,
+  orgName,
+  onSuccess,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  job?: Job;
+  orgId?: string;
+  orgName?: string;
+  onSuccess?: () => void;
+}) {
   const { actions } = usePilot();
   const { session } = useSession();
   const { toast } = useToast();
-  const form = useForm<JobForm>({ resolver: zodResolver(jobSchema), values: toForm(job) });
-  const city = form.watch('city');
+  const [step, setStep] = useState(1);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const form = useForm<JobForm>({ resolver: zodResolver(jobSchema), values: toForm(job) });
+  const city = form.watch('city');
+  const titleVal = form.watch('title');
+  const catVal = form.watch('delivery_category');
+  const descVal = form.watch('description');
+  const compMode = form.watch('compensation_mode');
+
+  useEffect(() => {
+    if (open) setStep(1);
+  }, [open, job?.id]);
+
+  const areas = useMemo(() => getLocalitiesForCity(city), [city]);
+  const deliveryAllowed = isDeliveryJobAllowed(catVal, titleVal);
+  const scamWarnings = useMemo(() => detectSuspiciousListingClaims(`${titleVal} ${descVal}`), [titleVal, descVal]);
+
+  const applyTemplate = (tpl: (typeof JOB_TEMPLATES)[number]) => {
+    form.setValue('title', tpl.title);
+    form.setValue('delivery_category', tpl.delivery_category);
+    form.setValue('employment_type', tpl.employment_type);
+    form.setValue('delivery_mode', tpl.delivery_mode);
+    form.setValue('min_salary', tpl.min_salary);
+    form.setValue('max_salary', tpl.max_salary);
+    form.setValue('fuel_allowance', tpl.fuel_allowance);
+    form.setValue('licence_required', tpl.licence_required);
+    form.setValue('description', tpl.description);
+    toast({ title: 'Template applied', description: `Pre-filled "${tpl.name}" details.` });
+  };
+
   const save = async (v: JobForm, submit: boolean) => {
+    if (!isDeliveryJobAllowed(v.delivery_category, v.title)) {
+      toast({ title: 'Delivery-Only Policy', description: 'Only logistics & delivery roles are allowed on FleetWala.', variant: 'destructive' });
+      return;
+    }
+    const questions: ScreeningQuestion[] = [v.screening_question_1, v.screening_question_2]
+      .map((q) => (q ?? '').trim())
+      .filter(Boolean)
+      .map((question, idx) => ({ id: `sq-${idx + 1}`, question, required: idx === 0 }));
+
+    const legacyCategory = mapDeliveryCodeToLegacy(v.delivery_category as DeliveryCategoryCode) as JobCategory;
     const input: JobInput = {
-      ...v, category: v.category as JobCategory, min_salary: Number(v.min_salary), max_salary: Number(v.max_salary),
-      openings: Number(v.openings), expires_at: new Date(`${v.expires_at}T23:59:00+05:30`).toISOString(),
+      title: v.title,
+      category: legacyCategory,
+      delivery_category: v.delivery_category as Job['delivery_category'],
+      employment_type: v.employment_type as Job['employment_type'],
+      delivery_mode: v.delivery_mode as Job['delivery_mode'],
+      city: v.city,
+      state_name: getStateForCity(v.city),
+      area: v.area,
+      reporting_hub: v.reporting_hub?.trim() || undefined,
+      compensation_mode: v.compensation_mode,
+      min_salary: Number(v.min_salary),
+      max_salary: Number(v.max_salary),
+      daily_pay_inr: v.daily_pay_inr ? Number(v.daily_pay_inr) : undefined,
+      per_order_pay_inr: v.per_order_pay_inr ? Number(v.per_order_pay_inr) : undefined,
+      incentive_summary: v.incentive_summary?.trim() || undefined,
+      deductions_note: v.deductions_note?.trim() || undefined,
+      shift: v.shift,
+      vehicle: v.vehicle,
+      company_vehicle_provided: v.company_vehicle_provided,
+      fuel_allowance: v.fuel_allowance,
+      licence_required: v.licence_required,
+      fresher_friendly: v.fresher_friendly,
+      experience: v.experience,
+      openings: Number(v.openings),
+      expires_at: new Date(`${v.expires_at}T23:59:00+05:30`).toISOString(),
+      interview_mode: v.interview_mode,
+      interview_location: v.interview_location?.trim() || undefined,
+      screening_questions: questions,
+      description: v.description,
     };
 
     if (liveMode && session) {
       if (submit) setIsSubmitting(true);
       else setIsSavingDraft(true);
-
       try {
         let activeJobId = job?.id;
-
         if (activeJobId) {
-          // Updating existing draft
-          const updRes = await updateLiveJobDraft(activeJobId, input);
-          if (!updRes.ok) {
-            toast({
-              title: 'Failed to update draft',
-              description: updRes.error,
-              variant: 'destructive',
-            });
+          const upd = await updateLiveJobDraft(activeJobId, input);
+          if (!upd.ok) {
+            toast({ title: 'Could not update draft', description: upd.error, variant: 'destructive' });
             return;
           }
         } else {
-          // Creating brand new draft
           const org = await getLiveEmployerOrg();
           const targetOrgId = org?.id || orgId;
           if (!targetOrgId) {
-            toast({
-              title: 'Employer profile required',
-              description: 'Please complete employer onboarding first.',
-              variant: 'destructive',
-            });
+            toast({ title: 'Employer profile required', description: 'Complete onboarding first.', variant: 'destructive' });
             return;
           }
-
           const res = await createLiveJobDraft(input, targetOrgId);
           if (!res.ok || !res.data) {
-            toast({
-              title: 'Failed to save job',
-              description: res.error || 'Could not create job listing.',
-              variant: 'destructive',
-            });
+            toast({ title: 'Failed to save job', description: res.error, variant: 'destructive' });
             return;
           }
           activeJobId = res.data.jobId;
         }
-
         if (submit) {
-          const subRes = await submitLiveJobDraft(activeJobId);
-          if (!subRes.ok) {
-            toast({
-              title: 'Submission failed',
-              description: `Draft saved, but review submission note: ${subRes.error}`,
-              variant: 'destructive',
-            });
+          const sub = await submitLiveJobDraft(activeJobId);
+          if (!sub.ok) {
+            toast({ title: 'Saved draft, submission note', description: sub.error, variant: 'destructive' });
             return;
-          } else {
-            toast({
-              title: 'Submitted for review',
-              description: 'Sent to admin moderation queue.',
-            });
           }
+          toast({ title: 'Submitted for review', description: 'Sent cleanly to moderation queue.' });
         } else {
-          toast({
-            title: job?.id ? 'Draft updated' : 'Draft saved',
-            description: v.title,
-          });
+          toast({ title: job?.id ? 'Draft updated' : 'Draft saved', description: v.title });
         }
-
         onOpenChange(false);
-        if (onSuccess) onSuccess();
-      } catch (err: any) {
-        toast({
-          title: 'Operation error',
-          description: err?.message || 'Failed to complete job request.',
-          variant: 'destructive',
-        });
+        onSuccess?.();
       } finally {
         setIsSavingDraft(false);
         setIsSubmitting(false);
       }
-    } else {
-      const companyName = orgName || job?.company || 'My Organization';
-      const id = actions.saveJob(input, PILOT_EMPLOYER_ID, companyName, job?.id);
-      if (submit) actions.setJobStatus(id, 'pending', companyName);
-      toast({
-        title: submit ? 'Submitted for review' : 'Draft saved',
-        description: submit ? 'An administrator will review it in the moderation queue.' : v.title,
-      });
-      onOpenChange(false);
-      if (onSuccess) onSuccess();
+      return;
     }
+
+    const id = actions.saveJob(input, PILOT_EMPLOYER_ID, orgName || job?.company || 'My Organization', job?.id);
+    if (submit) actions.setJobStatus(id, 'pending', orgName || 'Employer');
+    toast({ title: submit ? 'Submitted for review' : 'Draft saved', description: v.title });
+    onOpenChange(false);
+    onSuccess?.();
   };
-
-  const sel = (name: 'category' | 'city' | 'area' | 'shift' | 'vehicle' | 'experience', label: string, options: readonly string[]) => (
-    <FormField control={form.control} name={name} render={({ field }) => (
-      <FormItem><FormLabel>{label}</FormLabel>
-        <Select value={field.value} onValueChange={(v) => { field.onChange(v); if (name === 'city') form.setValue('area', ''); }}>
-          <FormControl><SelectTrigger data-testid={`select-job-${name}`}><SelectValue placeholder="Choose" /></SelectTrigger></FormControl>
-          <SelectContent>{options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
-        </Select><FormMessage /></FormItem>)} />
-  );
-  const txt = (name: 'title' | 'min_salary' | 'max_salary' | 'openings' | 'expires_at', label: string, type = 'text') => (
-    <FormField control={form.control} name={name} render={({ field }) => (
-      <FormItem><FormLabel>{label}</FormLabel><FormControl><Input type={type} inputMode={type === 'text' && name !== 'title' ? 'numeric' : undefined} {...field} data-testid={`input-job-${name}`} /></FormControl><FormMessage /></FormItem>)} />
-  );
-
-  const onFormError = (errors: any) => {
-    const messages = Object.values(errors).map((e: any) => e?.message).filter(Boolean);
-    const primary = messages[0] || 'Please complete all required fields correctly.';
-    toast({
-      title: 'Validation required',
-      description: String(primary),
-      variant: 'destructive',
-    });
-  };
-
-  const descValue = form.watch('description') || '';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{job ? 'Edit job listing' : 'New job listing'}</DialogTitle>
-          <DialogDescription>
-            Drafts are saved immediately. Submitting sends the listing to the administrative review queue.
-          </DialogDescription>
+          <DialogTitle>{job?.id ? 'Edit Delivery Job' : 'New Delivery Job Wizard'}</DialogTitle>
+          <DialogDescription>Step {step} of 7 · {WIZARD_STEPS[step - 1]}</DialogDescription>
         </DialogHeader>
 
-        {Object.keys(form.formState.errors).length > 0 && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>Please resolve the form validation errors highlighted below before saving.</span>
+        {/* Quick Templates Row on Step 1 */}
+        {!job?.id && step === 1 && (
+          <div className="space-y-1.5 rounded-xl border bg-muted/30 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Reusable Delivery Templates</p>
+            <div className="flex flex-wrap gap-1.5">
+              {JOB_TEMPLATES.map((t) => (
+                <Button key={t.name} type="button" size="sm" variant="outline" onClick={() => applyTemplate(t)} className="h-7 text-[11px]">
+                  {t.name}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 7-Step Wizard Pills */}
+        <div className="grid grid-cols-7 gap-1">
+          {WIZARD_STEPS.map((lbl, idx) => (
+            <button
+              key={lbl}
+              type="button"
+              onClick={() => setStep(idx + 1)}
+              title={lbl}
+              className={cn(
+                'h-2 rounded-full transition-colors',
+                idx + 1 === step ? 'bg-primary' : idx + 1 < step ? 'bg-signal' : 'bg-muted'
+              )}
+            />
+          ))}
+        </div>
+
+        {!deliveryAllowed && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+            Non-delivery job titles or categories (e.g. telecaller, BPO, accountant, field sales) are blocked on FleetWala.
+          </div>
+        )}
+
+        {scamWarnings.length > 0 && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+            <strong>Moderation Alert:</strong> {scamWarnings.join(' ')}
           </div>
         )}
 
         <Form {...form}>
-          <form className="space-y-6" onSubmit={(e) => e.preventDefault()}>
-            {/* Section 1: Basic Information */}
-            <div className="space-y-3">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">1. Role & Location</h4>
+          <form className="space-y-4 text-xs" onSubmit={(e) => e.preventDefault()}>
+            {step === 1 && (
+              <div className="space-y-4">
+                <FormField control={form.control} name="title" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Job Title (Delivery / Logistics Role)</FormLabel>
+                    <FormControl><Input {...field} placeholder="e.g. Two-Wheeler Grocery Delivery Rider" data-testid="input-job-title" /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField control={form.control} name="delivery_category" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Delivery Category (14)</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger data-testid="select-job-category"><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          {DELIVERY_CATEGORIES.map((c) => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select><FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="employment_type" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Employment Type (7)</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          {EMPLOYMENT_TYPES.map((t) => <SelectItem key={t.code} value={t.code}>{t.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select><FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+              </div>
+            )}
+
+            {step === 2 && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">{txt('title', 'Job title')}</div>
-                {sel('category', 'Category', CATEGORIES)}
-                {sel('city', 'City', CITY_NAMES)}
-                <div className="sm:col-span-2">{sel('area', 'Area in ' + city, CITIES[city] ?? [])}</div>
+                <FormField control={form.control} name="city" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>City / Metro Hub</FormLabel>
+                    <Select value={field.value} onValueChange={(v) => { field.onChange(v); form.setValue('area', getLocalitiesForCity(v)[0] || ''); }}>
+                      <FormControl><SelectTrigger data-testid="select-job-city"><SelectValue /></SelectTrigger></FormControl>
+                      <SelectContent>{ALL_CITIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                    </Select><FormMessage />
+                  </FormItem>
+                )} />
+                <FormField control={form.control} name="area" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Locality / Area in {city}</FormLabel>
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <FormControl><SelectTrigger data-testid="select-job-area"><SelectValue placeholder="Choose" /></SelectTrigger></FormControl>
+                      <SelectContent>{areas.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent>
+                    </Select><FormMessage />
+                  </FormItem>
+                )} />
+                <div className="sm:col-span-2">
+                  <FormField control={form.control} name="reporting_hub" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Reporting Hub / Dark Store Landmark (Optional)</FormLabel>
+                      <FormControl><Input {...field} placeholder="e.g. Dwarka Sector 12 Fulfillment Hub" /></FormControl>
+                    </FormItem>
+                  )} />
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Section 2: Shift & Requirements */}
-            <div className="space-y-3 border-t pt-4">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">2. Requirements & Shifts</h4>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {sel('shift', 'Shift', SHIFTS)}
-                {txt('openings', 'Openings')}
-                {sel('vehicle', 'Required vehicle', VEHICLES)}
-                {sel('experience', 'Experience', EXPERIENCE)}
-                {(['fuel_allowance', 'licence_required'] as const).map((n) => (
-                  <FormField key={n} control={form.control} name={n} render={({ field }) => (
-                    <FormItem className="flex items-center justify-between rounded-lg border p-3">
-                      <FormLabel>{n === 'fuel_allowance' ? 'Fuel allowance' : 'Driving licence required'}</FormLabel>
-                      <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid={`switch-job-${n}`} /></FormControl>
-                    </FormItem>)} />
-                ))}
+            {step === 3 && (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField control={form.control} name="delivery_mode" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Delivery Mode (7)</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>{DELIVERY_MODES.map((m) => <SelectItem key={m.code} value={m.code}>{m.label}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="vehicle" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Required Vehicle Label</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger data-testid="select-job-vehicle"><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>{VEHICLES.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
+                </div>
+                <FormField control={form.control} name="company_vehicle_provided" render={({ field }) => (
+                  <FormItem className="flex items-center justify-between rounded-lg border p-3">
+                    <FormLabel>Company provides EV / Two-wheeler / Van</FormLabel>
+                    <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                  </FormItem>
+                )} />
+                <FormField control={form.control} name="licence_required" render={({ field }) => (
+                  <FormItem className="flex items-center justify-between rounded-lg border p-3">
+                    <FormLabel>Valid Indian Driving Licence Required</FormLabel>
+                    <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid="switch-job-licence_required" /></FormControl>
+                  </FormItem>
+                )} />
               </div>
-            </div>
+            )}
 
-            {/* Section 3: Compensation & Closing Date */}
-            <div className="space-y-3 border-t pt-4">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">3. Compensation & Timeline</h4>
-              <div className="grid gap-3 sm:grid-cols-3">
-                {txt('min_salary', 'Min pay (₹/mo)')}
-                {txt('max_salary', 'Max pay (₹/mo)')}
-                {txt('expires_at', 'Listing closes', 'date')}
+            {step === 4 && (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <FormField control={form.control} name="compensation_mode" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Pay Structure</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          <SelectItem value="monthly">Fixed Monthly Salary</SelectItem>
+                          <SelectItem value="daily">Daily Shift Payout</SelectItem>
+                          <SelectItem value="per_order">Per-Order Variable</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="min_salary" render={({ field }) => (
+                    <FormItem><FormLabel>Min Monthly Equiv (₹)</FormLabel><FormControl><Input inputMode="numeric" {...field} data-testid="input-job-min_salary" /></FormControl><FormMessage /></FormItem>
+                  )} />
+                  <FormField control={form.control} name="max_salary" render={({ field }) => (
+                    <FormItem><FormLabel>Max Monthly Equiv (₹)</FormLabel><FormControl><Input inputMode="numeric" {...field} data-testid="input-job-max_salary" /></FormControl><FormMessage /></FormItem>
+                  )} />
+                </div>
+                {compMode === 'daily' && (
+                  <FormField control={form.control} name="daily_pay_inr" render={({ field }) => (
+                    <FormItem><FormLabel>Exact Daily Shift Payout (₹/day)</FormLabel><FormControl><Input inputMode="numeric" {...field} placeholder="e.g. 750" /></FormControl></FormItem>
+                  )} />
+                )}
+                {compMode === 'per_order' && (
+                  <FormField control={form.control} name="per_order_pay_inr" render={({ field }) => (
+                    <FormItem><FormLabel>Base Rate Per Delivered Order (₹/order)</FormLabel><FormControl><Input inputMode="numeric" {...field} placeholder="e.g. 38" /></FormControl></FormItem>
+                  )} />
+                )}
+                <FormField control={form.control} name="fuel_allowance" render={({ field }) => (
+                  <FormItem className="flex items-center justify-between rounded-lg border p-3">
+                    <FormLabel>Fuel / EV Charging Allowance Provided</FormLabel>
+                    <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid="switch-job-fuel_allowance" /></FormControl>
+                  </FormItem>
+                )} />
+                <FormField control={form.control} name="incentive_summary" render={({ field }) => (
+                  <FormItem><FormLabel>Incentives / Bonus Terms (Optional)</FormLabel><FormControl><Input {...field} placeholder="e.g. ₹1,500 attendance bonus on 26 days" /></FormControl></FormItem>
+                )} />
               </div>
-            </div>
+            )}
 
-            {/* Section 4: Description */}
-            <div className="space-y-3 border-t pt-4">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">4. Role Description</h4>
-                <span className={cn('text-xs font-mono', descValue.length < 10 ? 'text-destructive' : 'text-muted-foreground')}>
-                  {descValue.length} / 10 min chars
-                </span>
+            {step === 5 && (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField control={form.control} name="shift" render={({ field }) => (
+                    <FormItem><FormLabel>Shift Window</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger data-testid="select-job-shift"><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>{SHIFTS.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="experience" render={({ field }) => (
+                    <FormItem><FormLabel>Experience Required</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger data-testid="select-job-experience"><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>{EXPERIENCE.map((e) => <SelectItem key={e} value={e}>{e}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="openings" render={({ field }) => (
+                    <FormItem><FormLabel>Openings</FormLabel><FormControl><Input inputMode="numeric" {...field} data-testid="input-job-openings" /></FormControl><FormMessage /></FormItem>
+                  )} />
+                  <FormField control={form.control} name="expires_at" render={({ field }) => (
+                    <FormItem><FormLabel>Listing Closing Date</FormLabel><FormControl><Input type="date" {...field} data-testid="input-job-expires_at" /></FormControl><FormMessage /></FormItem>
+                  )} />
+                </div>
+                <FormField control={form.control} name="fresher_friendly" render={({ field }) => (
+                  <FormItem className="flex items-center justify-between rounded-lg border p-3">
+                    <FormLabel>Freshers Welcome to Apply</FormLabel>
+                    <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                  </FormItem>
+                )} />
               </div>
-              <FormField control={form.control} name="description" render={({ field }) => (
-                <FormItem>
-                  <FormControl>
-                    <Textarea rows={4} placeholder="Describe daily routes, delivery volume, shift expectations, and payout terms..." {...field} data-testid="input-job-description" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>)} />
-            </div>
+            )}
+
+            {step === 6 && (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField control={form.control} name="interview_mode" render={({ field }) => (
+                    <FormItem><FormLabel>Interview Process Mode</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          <SelectItem value="hub_walkin">Hub Walk-In Verification</SelectItem>
+                          <SelectItem value="phone">Phone Call Screening</SelectItem>
+                          <SelectItem value="in_person">In-Person Office Meet</SelectItem>
+                          <SelectItem value="video">Video Call</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="interview_location" render={({ field }) => (
+                    <FormItem><FormLabel>Hub / Interview Note</FormLabel><FormControl><Input {...field} placeholder="e.g. 10 AM – 4 PM Mon-Sat" /></FormControl></FormItem>
+                  )} />
+                </div>
+                <FormField control={form.control} name="screening_question_1" render={({ field }) => (
+                  <FormItem><FormLabel>Screening Question 1 (Required on Apply, Optional)</FormLabel><FormControl><Input {...field} placeholder="e.g. Do you have an Android phone with 4G data?" /></FormControl></FormItem>
+                )} />
+                <FormField control={form.control} name="screening_question_2" render={({ field }) => (
+                  <FormItem><FormLabel>Screening Question 2 (Optional)</FormLabel><FormControl><Input {...field} placeholder="e.g. Which zones in this city do you know best?" /></FormControl></FormItem>
+                )} />
+              </div>
+            )}
+
+            {step === 7 && (
+              <div className="space-y-3">
+                <FormField control={form.control} name="description" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Role &amp; Route Description (Min 10 chars, Zero Fees)</FormLabel>
+                    <FormControl>
+                      <Textarea rows={4} {...field} placeholder="Explain delivery beat, parcel weight/type, payout schedule..." data-testid="input-job-description" />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                <div className="rounded-xl border bg-muted/30 p-3 space-y-1">
+                  <p className="font-bold text-foreground">Summary Preview</p>
+                  <p>{titleVal || 'Untitled role'} · {deliveryCategoryLabel(catVal, 'en')}</p>
+                  <p className="text-muted-foreground">{form.watch('area') || 'Locality'}, {city} · ₹{form.watch('min_salary')}–₹{form.watch('max_salary')}</p>
+                </div>
+              </div>
+            )}
           </form>
         </Form>
-        <DialogFooter className="gap-2 pt-2 border-t">
-          <Button
-            variant="outline"
-            disabled={isSavingDraft || isSubmitting}
-            onClick={form.handleSubmit((v) => save(v, false), onFormError)}
-            data-testid="button-save-draft"
-          >
-            {isSavingDraft ? (
-              <>
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                Saving draft...
-              </>
-            ) : (
-              'Save draft'
+
+        <DialogFooter className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+          <div className="flex gap-2">
+            {step > 1 && (
+              <Button type="button" variant="ghost" onClick={() => setStep((s) => Math.max(1, s - 1))}>Back</Button>
             )}
-          </Button>
-          <Button
-            disabled={isSavingDraft || isSubmitting}
-            onClick={form.handleSubmit((v) => save(v, true), onFormError)}
-            data-testid="button-submit-job"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                Submitting...
-              </>
-            ) : (
-              <>
-                <Send className="mr-1.5 h-4 w-4" />
-                Submit for review
-              </>
+            {step < 7 && (
+              <Button type="button" variant="outline" onClick={() => setStep((s) => Math.min(7, s + 1))}>Next Step</Button>
             )}
-          </Button>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              disabled={isSavingDraft || isSubmitting || !deliveryAllowed}
+              onClick={form.handleSubmit((v) => save(v, false))}
+              data-testid="button-save-draft"
+            >
+              {isSavingDraft ? 'Saving...' : 'Save Draft'}
+            </Button>
+            <Button
+              disabled={isSavingDraft || isSubmitting || !deliveryAllowed}
+              onClick={form.handleSubmit((v) => save(v, true))}
+              data-testid="button-submit-job"
+            >
+              {isSubmitting ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Send className="mr-1.5 h-4 w-4" />}
+              Submit for Review
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-const STATUS_TABS: (JobStatus | 'all')[] = ['all', 'draft', 'pending', 'approved', 'paused', 'closed'];
+const JOB_STATUS_TABS: (JobStatus | 'all' | 'flagged')[] = ['all', 'draft', 'pending', 'approved', 'paused', 'closed', 'rejected', 'flagged'];
 
 export function EmployerJobs() {
-  const { jobs, apps, actions, employer, liveOrg, orgName, isLive, loading, refreshLive } = useEmployer();
+  const { jobs, apps, actions, liveOrg, orgName, isLive, loading, refreshLive } = useEmployer();
   const { toast } = useToast();
-  const [filter, setFilter] = useState<JobStatus | 'all'>('all');
+  const [filter, setFilter] = useState<JobStatus | 'all' | 'flagged'>('all');
   const [editing, setEditing] = useState<Job | undefined>();
   const [open, setOpen] = useState(false);
-  const list = jobs.filter((j) => filter === 'all' || j.status === filter);
-  
+
+  const list = jobs.filter((j) => {
+    if (filter === 'all') return true;
+    if (filter === 'flagged') return Boolean(j.is_flagged);
+    return j.status === filter;
+  });
+
   const handleNewJobClick = () => {
     if (isLive && !liveOrg) {
-      toast({
-        title: 'Employer profile required',
-        description: 'Please complete employer onboarding first.',
-        variant: 'destructive',
-      });
+      toast({ title: 'Employer profile required', description: 'Complete employer onboarding first.', variant: 'destructive' });
       return;
     }
     setEditing(undefined);
     setOpen(true);
   };
 
+  const handleDuplicate = (j: Job) => {
+    setEditing({ ...j, id: '', title: `${j.title} (Copy)`, status: 'draft' });
+    setOpen(true);
+  };
+
   const act = async (j: Job, s: JobStatus, msg: string) => {
     if (isLive) {
-      if (s === 'pending') {
-        const res = await submitLiveJobDraft(j.id);
-        if (!res.ok) {
-          toast({ title: 'Submission failed', description: res.error, variant: 'destructive' });
-          return;
-        }
-      } else if (s === 'paused') {
-        const res = await updateLiveEmployerJobState(j.id, 'pause');
-        if (!res.ok) {
-          toast({ title: 'Pause failed', description: res.error, variant: 'destructive' });
-          return;
-        }
-      } else if (s === 'approved') {
-        const res = await updateLiveEmployerJobState(j.id, 'resume');
-        if (!res.ok) {
-          toast({ title: 'Resume failed', description: res.error, variant: 'destructive' });
-          return;
-        }
-      } else if (s === 'closed') {
-        const res = await updateLiveEmployerJobState(j.id, 'close');
-        if (!res.ok) {
-          toast({ title: 'Close failed', description: res.error, variant: 'destructive' });
-          return;
-        }
+      const res =
+        s === 'pending'
+          ? await submitLiveJobDraft(j.id)
+          : await updateLiveEmployerJobState(j.id, s === 'paused' ? 'pause' : s === 'approved' ? 'resume' : 'close');
+      if (!res.ok) {
+        toast({ title: 'Action failed', description: res.error, variant: 'destructive' });
+        return;
       }
-      await refreshLive();
+      refreshLive();
       toast({ title: msg, description: j.title });
       return;
     }
@@ -505,163 +901,376 @@ export function EmployerJobs() {
 
   return (
     <div>
-      {isLive && !loading && !liveOrg && (
-        <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-xs text-destructive" role="alert">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-sm">Employer profile required</p>
-              <p className="mt-0.5 text-muted-foreground">Complete your employer workspace setup to manage listings, create jobs, and review applicants.</p>
-            </div>
-          </div>
-          <Link href="/onboarding/employer" className="inline-flex h-8 items-center rounded-md bg-destructive px-3 font-medium text-destructive-foreground hover:bg-destructive/90" data-testid="link-complete-employer-onboarding-jobs">
-            Complete Setup
-          </Link>
-        </div>
-      )}
-      <PageHeader eyebrow={orgName} title="Jobs" description="Drafts stay private. Submitted jobs go live only after admin approval."
-        actions={<Button onClick={handleNewJobClick} data-testid="button-new-job"><Plus className="mr-1.5 h-4 w-4" />New job</Button>} />
-      <div className="scrollbar-none mb-4 flex gap-1 overflow-x-auto">
-        {STATUS_TABS.map((s) => (
-          <button key={s} onClick={() => setFilter(s)} className={cn('shrink-0 rounded-full border px-3 py-1 text-sm capitalize', filter === s ? 'border-foreground bg-foreground text-background' : 'bg-card hover:bg-muted')} data-testid={`filter-job-${s}`}>
-            {s} <span className="font-mono text-xs opacity-60">{s === 'all' ? jobs.length : jobs.filter((j) => j.status === s).length}</span>
-          </button>
-        ))}
+      {isLive && !loading && !liveOrg && <OrgRequiredBanner />}
+      <PageHeader
+        eyebrow={orgName}
+        title="Delivery Jobs"
+        description="Use the 7-step delivery wizard, reusable templates, or duplicate past listings. Submitted jobs publish after moderation."
+        actions={<Button onClick={handleNewJobClick} data-testid="button-new-job"><Plus className="mr-1.5 h-4 w-4" /> New job</Button>}
+      />
+
+      <div className="scrollbar-none mb-4 flex gap-1.5 overflow-x-auto pb-1">
+        {JOB_STATUS_TABS.map((s) => {
+          const count = s === 'all' ? jobs.length : s === 'flagged' ? jobs.filter((j) => j.is_flagged).length : jobs.filter((j) => j.status === s).length;
+          return (
+            <button
+              key={s}
+              onClick={() => setFilter(s)}
+              className={cn('shrink-0 rounded-full border px-3 py-1 text-xs font-medium capitalize', filter === s ? 'border-primary bg-primary text-primary-foreground' : 'bg-card hover:bg-muted')}
+              data-testid={`filter-job-${s}`}
+            >
+              {s} <span className="font-mono opacity-75">({count})</span>
+            </button>
+          );
+        })}
       </div>
+
       {list.length === 0 ? (
-        <EmptyState icon={Briefcase} title="No jobs here" body="Create a draft, then submit it for review when ready." action={<Button onClick={handleNewJobClick}>New job</Button>} />
+        <EmptyState icon={Briefcase} title="No jobs in this filter" body="Create a new delivery opening or switch tabs." action={<Button onClick={handleNewJobClick}>Post Delivery Job</Button>} />
       ) : (
-        <div className="overflow-hidden rounded-xl border bg-card">
-          <Table>
-            <TableHeader><TableRow><TableHead>Job</TableHead><TableHead className="hidden md:table-cell">Pay</TableHead><TableHead>Status</TableHead><TableHead className="hidden lg:table-cell">Applicants</TableHead><TableHead className="hidden lg:table-cell">Closes</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {list.map((j) => (
-                <TableRow key={j.id} data-testid={`row-job-${j.id}`}>
-                  <TableCell><p className="font-semibold">{j.title}</p><p className="text-xs text-muted-foreground">{j.area}, {j.city} · {j.category}</p>
-                    {j.moderation_note && <p className="mt-1 text-xs text-chart-4">{j.moderation_note}</p>}</TableCell>
-                  <TableCell className="hidden font-mono text-xs md:table-cell">{salaryRange(j)}</TableCell>
-                  <TableCell><StatusPill status={j.status} testId={`status-job-${j.id}`} /></TableCell>
-                  <TableCell className="hidden font-mono lg:table-cell">{apps.filter((a) => a.job_id === j.id).length}</TableCell>
-                  <TableCell className="hidden text-xs lg:table-cell">{istDate(j.expires_at)}</TableCell>
-                  <TableCell>
-                    <div className="flex justify-end gap-1">
-                      {j.status === 'draft' && <>
-                        <Button size="sm" variant="ghost" onClick={() => { setEditing(j); setOpen(true); }} aria-label="Edit" data-testid={`button-edit-${j.id}`}><Pencil className="h-4 w-4" /></Button>
-                        <Button size="sm" onClick={() => act(j, 'pending', 'Submitted for review')} data-testid={`button-submit-${j.id}`}>Submit</Button>
-                        {!isLive && (
-                          <AlertDialog>
-                            <AlertDialogTrigger asChild><Button size="sm" variant="ghost" aria-label="Delete draft" data-testid={`button-delete-${j.id}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></AlertDialogTrigger>
-                            <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this draft?</AlertDialogTitle><AlertDialogDescription>{j.title} will be removed.</AlertDialogDescription></AlertDialogHeader>
-                              <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => actions.deleteJob(j.id)} data-testid="button-confirm-delete">Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
-                          </AlertDialog>
-                        )}
-                      </>}
-                      {j.status === 'pending' && !isLive && <Button size="sm" variant="outline" onClick={() => act(j, 'draft', 'Moved back to draft')} data-testid={`button-recall-${j.id}`}>Recall</Button>}
-                      {j.status === 'approved' && <Button size="sm" variant="outline" onClick={() => act(j, 'paused', 'Paused')} data-testid={`button-pause-${j.id}`}><Pause className="mr-1 h-3.5 w-3.5" />Pause</Button>}
-                      {j.status === 'paused' && <Button size="sm" variant="outline" onClick={() => act(j, 'approved', 'Resumed')} data-testid={`button-resume-${j.id}`}><Play className="mr-1 h-3.5 w-3.5" />Resume</Button>}
-                      {(j.status === 'approved' || j.status === 'paused') && <Button size="sm" variant="ghost" onClick={() => act(j, 'closed', 'Closed')} data-testid={`button-close-${j.id}`}><XCircle className="mr-1 h-3.5 w-3.5" />Close</Button>}
-                    </div>
-                  </TableCell>
+        <>
+          {/* Mobile Cards */}
+          <div className="grid gap-3 md:hidden">
+            {list.map((j) => (
+              <article key={j.id} className="rounded-xl border bg-card p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-sm">{j.title}</p>
+                    <p className="text-xs text-muted-foreground">{j.area}, {j.city} · {salaryRange(j)}</p>
+                  </div>
+                  <StatusPill status={j.status} />
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t">
+                  <Button size="sm" variant="outline" onClick={() => handleDuplicate(j)} className="h-7 text-xs"><Copy className="mr-1 h-3 w-3" /> Duplicate</Button>
+                  {j.status === 'draft' && <Button size="sm" variant="outline" onClick={() => { setEditing(j); setOpen(true); }} className="h-7 text-xs">Edit</Button>}
+                  {j.status === 'draft' && <Button size="sm" onClick={() => act(j, 'pending', 'Submitted')} className="h-7 text-xs">Submit</Button>}
+                  {j.status === 'approved' && <Button size="sm" variant="outline" onClick={() => act(j, 'paused', 'Paused')} className="h-7 text-xs">Pause</Button>}
+                  {j.status === 'paused' && <Button size="sm" variant="outline" onClick={() => act(j, 'approved', 'Resumed')} className="h-7 text-xs">Resume</Button>}
+                </div>
+              </article>
+            ))}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-hidden rounded-xl border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Job</TableHead>
+                  <TableHead>Pay</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Applicants</TableHead>
+                  <TableHead>Closes</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+              </TableHeader>
+              <TableBody>
+                {list.map((j) => (
+                  <TableRow key={j.id} data-testid={`row-job-${j.id}`}>
+                    <TableCell>
+                      <p className="font-semibold">{j.title}</p>
+                      <p className="text-xs text-muted-foreground">{j.area}, {j.city} · {deliveryCategoryLabel(j.delivery_category ?? j.category, 'en')}</p>
+                      {j.moderation_note && <p className="mt-1 text-xs text-amber-700">{j.moderation_note}</p>}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{salaryRange(j)}</TableCell>
+                    <TableCell><StatusPill status={j.status} testId={`status-job-${j.id}`} /></TableCell>
+                    <TableCell className="font-mono text-xs">{apps.filter((a) => a.job_id === j.id).length}</TableCell>
+                    <TableCell className="text-xs">{istDate(j.expires_at)}</TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-1">
+                        <Button size="sm" variant="ghost" title="Duplicate as draft" onClick={() => handleDuplicate(j)}><Copy className="h-3.5 w-3.5" /></Button>
+                        {j.status === 'draft' && (
+                          <>
+                            <Button size="sm" variant="ghost" onClick={() => { setEditing(j); setOpen(true); }} aria-label="Edit" data-testid={`button-edit-${j.id}`}><Pencil className="h-4 w-4" /></Button>
+                            <Button size="sm" onClick={() => act(j, 'pending', 'Submitted for review')} data-testid={`button-submit-${j.id}`}>Submit</Button>
+                            {!isLive && (
+                              <AlertDialog>
+                                <AlertDialogTrigger asChild><Button size="sm" variant="ghost" aria-label="Delete draft" data-testid={`button-delete-${j.id}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></AlertDialogTrigger>
+                                <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete draft?</AlertDialogTitle><AlertDialogDescription>{j.title}</AlertDialogDescription></AlertDialogHeader>
+                                  <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => actions.deleteJob(j.id)} data-testid="button-confirm-delete">Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+                              </AlertDialog>
+                            )}
+                          </>
+                        )}
+                        {j.status === 'approved' && <Button size="sm" variant="outline" onClick={() => act(j, 'paused', 'Paused')} data-testid={`button-pause-${j.id}`}><Pause className="mr-1 h-3.5 w-3.5" />Pause</Button>}
+                        {j.status === 'paused' && <Button size="sm" variant="outline" onClick={() => act(j, 'approved', 'Resumed')} data-testid={`button-resume-${j.id}`}><Play className="mr-1 h-3.5 w-3.5" />Resume</Button>}
+                        {(j.status === 'approved' || j.status === 'paused') && <Button size="sm" variant="ghost" onClick={() => act(j, 'closed', 'Closed')} data-testid={`button-close-${j.id}`}><XCircle className="mr-1 h-3.5 w-3.5" />Close</Button>}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </>
       )}
-      <JobDialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) refreshLive(); }} job={editing} orgId={employer?.id} orgName={orgName} onSuccess={refreshLive} />
+
+      <JobDialog open={open} onOpenChange={setOpen} job={editing} orgId={liveOrg?.id} orgName={orgName} onSuccess={refreshLive} />
     </div>
   );
 }
 
 const NEXT: Record<AppStatus, AppStatus[]> = {
-  applied: ['viewed', 'shortlisted', 'interview_scheduled', 'selected', 'rejected'],
-  viewed: ['shortlisted', 'interview_scheduled', 'selected', 'rejected'],
+  applied: ['viewed', 'shortlisted', 'rejected'],
+  viewed: ['shortlisted', 'rejected'],
   shortlisted: ['interview_scheduled', 'selected', 'hired', 'rejected'],
   interview_scheduled: ['selected', 'hired', 'rejected'],
-  selected: ['hired', 'joined', 'rejected'],
+  selected: ['hired', 'rejected'],
   hired: ['joined'],
   joined: [],
   rejected: [],
   withdrawn: [],
 };
 
+const PIPELINE_COLUMNS: AppStatus[] = ['applied', 'viewed', 'shortlisted', 'interview_scheduled', 'selected', 'hired', 'joined'];
+const NOTES_STORAGE_KEY = 'fleetwala.v2.recruiter_notes';
+
 export function EmployerApplicants() {
-  const { jobs, apps, state, actions, orgName, isLive, refreshLive } = useEmployer();
+  const { state, jobs, apps, actions, orgName, isLive, refreshLive } = useEmployer();
   const { toast } = useToast();
   const [jobFilter, setJobFilter] = useState('all');
+  const [viewMode, setViewMode] = useState<'list' | 'pipeline'>('list');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [notesMap, setNotesMap] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem(NOTES_STORAGE_KEY) || '{}'); } catch { return {}; }
+  });
+  const [noteAppId, setNoteAppId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
   const [inviteApp, setInviteApp] = useState<{ id: string; label: string; jobTitle: string } | null>(null);
-  const list = apps.filter((a) => jobFilter === 'all' || a.job_id === jobFilter).sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
+
+  const [scheduleApp, setScheduleApp] = useState<{ id: string; label: string; jobTitle: string } | null>(null);
+  const [schedDate, setSchedDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+  const [schedMode, setSchedMode] = useState<'in_person' | 'phone' | 'video' | 'hub_walkin'>('hub_walkin');
+  const [schedLoc, setSchedLoc] = useState('');
+  const [schedInterviewer, setSchedInterviewer] = useState('');
+  const [schedNote, setSchedNote] = useState('');
+  const [schedBusy, setSchedBusy] = useState(false);
+
+  const list = apps
+    .filter((a) => jobFilter === 'all' || a.job_id === jobFilter)
+    .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
+
+  const savePrivateNote = () => {
+    if (!noteAppId) return;
+    const next = { ...notesMap, [noteAppId]: noteDraft.trim() };
+    setNotesMap(next);
+    try { localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    setNoteAppId(null);
+    toast({ title: 'Private recruiter note saved', description: 'Visible only inside your employer workspace.' });
+  };
 
   const handleStatusChange = async (appId: string, status: AppStatus, label: string) => {
     if (isLive) {
       const res = await setLiveApplicationStatus(appId, status);
       if (!res.ok) {
-        toast({ title: 'Failed to update status', description: res.error, variant: 'destructive' });
+        toast({ title: 'Could not update stage', description: res.error, variant: 'destructive' });
         return;
       }
       refreshLive();
-      toast({ title: `Marked ${status}`, description: label });
+      toast({ title: `Updated to ${status.replace('_', ' ')}`, description: label });
       return;
     }
     actions.setAppStatus(appId, status);
-    toast({ title: `Marked ${status}`, description: label });
+    toast({ title: `Updated to ${status.replace('_', ' ')}`, description: label });
+  };
+
+  const handleBulkShortlist = async () => {
+    const batch = selectedIds.slice(0, 25);
+    for (const id of batch) {
+      if (isLive) await setLiveApplicationStatus(id, 'shortlisted');
+      else actions.setAppStatus(id, 'shortlisted');
+    }
+    setSelectedIds([]);
+    refreshLive();
+    toast({ title: `Shortlisted ${batch.length} applicant(s)` });
+  };
+
+  const handleScheduleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scheduleApp || !schedLoc.trim()) return;
+    setSchedBusy(true);
+    const res = await scheduleLiveInterview({
+      applicationId: scheduleApp.id,
+      scheduledAt: new Date(schedDate).toISOString(),
+      mode: schedMode,
+      locationOrDetails: schedLoc.trim(),
+      interviewerName: schedInterviewer.trim() || undefined,
+      note: schedNote.trim() || undefined,
+    });
+    setSchedBusy(false);
+    if (!res.ok) {
+      toast({ title: 'Could not schedule interview', description: res.error, variant: 'destructive' });
+      return;
+    }
+    toast({ title: 'Interview scheduled', description: `${scheduleApp.label} notified cleanly.` });
+    setScheduleApp(null);
+    setSchedLoc('');
+    setSchedNote('');
+    refreshLive();
   };
 
   return (
-    <div>
-      <PageHeader eyebrow={orgName} title="Applicants" description="Anonymous until hire. Contact details are never shown without verification."
-        actions={<Select value={jobFilter} onValueChange={setJobFilter}><SelectTrigger className="w-60" data-testid="select-applicant-job"><SelectValue /></SelectTrigger>
-          <SelectContent><SelectItem value="all">All jobs</SelectItem>{jobs.map((j) => <SelectItem key={j.id} value={j.id}>{j.title}</SelectItem>)}</SelectContent></Select>} />
-      {list.length === 0 ? <EmptyState icon={ListChecks} title="No applicants yet" body="Applicants appear once a job is approved and workers apply." /> : (
+    <div className="space-y-4">
+      <PageHeader
+        eyebrow={orgName}
+        title="Applicants & Hiring Pipeline"
+        description="Manage candidates cleanly across 7 hiring stages with private recruiter notes, interviews, and chat."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border bg-card p-0.5">
+              <button type="button" onClick={() => setViewMode('list')} className={cn('rounded-md px-2.5 py-1 text-xs font-semibold', viewMode === 'list' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}>
+                List
+              </button>
+              <button type="button" onClick={() => setViewMode('pipeline')} className={cn('inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold', viewMode === 'pipeline' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}>
+                <Kanban className="h-3.5 w-3.5" /> Pipeline
+              </button>
+            </div>
+            <Select value={jobFilter} onValueChange={setJobFilter}>
+              <SelectTrigger className="w-52 text-xs" data-testid="select-applicant-job"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All delivery jobs</SelectItem>
+                {jobs.map((j) => <SelectItem key={j.id} value={j.id}>{j.title}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        }
+      />
+
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-primary/5 px-4 py-2.5 text-xs">
+          <span className="font-semibold">{selectedIds.length} applicant(s) selected (max 25 bulk action)</span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setSelectedIds([])}>Clear</Button>
+            <Button size="sm" onClick={handleBulkShortlist}>Shortlist Selected</Button>
+          </div>
+        </div>
+      )}
+
+      {list.length === 0 ? (
+        <EmptyState icon={ListChecks} title="No applicants yet" body="Applicants appear once your delivery job is approved and workers apply." />
+      ) : viewMode === 'pipeline' ? (
+        <div className="flex gap-3 overflow-x-auto pb-3">
+          {PIPELINE_COLUMNS.map((stage) => {
+            const colApps = list.filter((a) => a.status === stage);
+            return (
+              <div key={stage} className="w-64 shrink-0 rounded-xl border bg-card/70 p-3 space-y-2.5">
+                <div className="flex items-center justify-between border-b pb-2">
+                  <span className="text-xs font-bold capitalize">{stage.replace('_', ' ')}</span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{colApps.length}</span>
+                </div>
+                {colApps.length === 0 ? (
+                  <p className="py-6 text-center text-[11px] text-muted-foreground">Empty stage</p>
+                ) : (
+                  colApps.map((a) => {
+                    const isLiveApp = 'candidate_code' in a;
+                    const label = isLiveApp ? (a as LiveApplicant).candidate_code : (state.candidates.find((x) => x.id === a.candidate_id)?.code || 'FW-APPLICANT');
+                    const jobTitle = isLiveApp ? (a as LiveApplicant).job_title : (jobs.find((j) => j.id === a.job_id)?.title || 'Role');
+                    return (
+                      <div key={a.id} className="rounded-lg border bg-card p-3 text-xs space-y-2 shadow-xs">
+                        <p className="font-mono font-bold">{label}</p>
+                        <p className="truncate text-muted-foreground">{jobTitle}</p>
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {NEXT[a.status].slice(0, 2).map((nextStage) => (
+                            <Button
+                              key={nextStage}
+                              size="sm"
+                              variant="outline"
+                              className="h-6 px-2 text-[10px] capitalize"
+                              onClick={() => handleStatusChange(a.id, nextStage, label)}
+                            >
+                              → {nextStage.replace('_', ' ')}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
         <div className="overflow-hidden rounded-xl border bg-card">
           <Table>
-            <TableHeader><TableRow><TableHead>Candidate</TableHead><TableHead className="hidden md:table-cell">Job</TableHead><TableHead className="hidden md:table-cell">Applied</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-8" />
+                <TableHead>Candidate</TableHead>
+                <TableHead className="hidden md:table-cell">Job</TableHead>
+                <TableHead className="hidden md:table-cell">Applied</TableHead>
+                <TableHead>Stage</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
             <TableBody>
               {list.map((a) => {
                 const isLiveApp = 'candidate_code' in a;
-                const label = isLiveApp ? (a as any).candidate_code : (state.candidates.find((x) => x.id === a.candidate_id)?.code || 'FW-APPLICANT');
-                const detail = isLiveApp
-                  ? (a as any).worker_summary
-                  : (state.candidates.find((x) => x.id === a.candidate_id)
-                      ? `${state.candidates.find((x) => x.id === a.candidate_id)?.area} · ${state.candidates.find((x) => x.id === a.candidate_id)?.experience} · ${state.candidates.find((x) => x.id === a.candidate_id)?.vehicle}`
-                      : `${state.profile.first_name} · ${state.profile.area} · ${state.profile.experience} · ${state.profile.vehicle}`);
-                const jobTitle = isLiveApp ? (a as any).job_title : (jobs.find((j) => j.id === a.job_id)?.title || 'Logistics Role');
+                const label = isLiveApp ? (a as LiveApplicant).candidate_code : (state.candidates.find((x) => x.id === a.candidate_id)?.code || 'FW-APPLICANT');
+                const detail = isLiveApp ? (a as LiveApplicant).worker_summary : `${state.profile.area || 'Local'} · ${state.profile.experience} · ${state.profile.vehicle}`;
+                const jobTitle = isLiveApp ? (a as LiveApplicant).job_title : (jobs.find((j) => j.id === a.job_id)?.title || 'Logistics Role');
+                const note = notesMap[a.id];
+                const checked = selectedIds.includes(a.id);
 
                 return (
                   <TableRow key={a.id} data-testid={`row-applicant-${a.id}`}>
-                    <TableCell><p className="font-mono font-bold">{label}</p><p className="text-xs text-muted-foreground">{detail}</p></TableCell>
-                    <TableCell className="hidden text-sm md:table-cell">{jobTitle}</TableCell>
+                    <TableCell>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, a.id] : prev.filter((x) => x !== a.id))}
+                        aria-label={`Select ${label}`}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <p className="font-mono font-bold text-xs">{label}</p>
+                      <p className="text-xs text-muted-foreground">{detail}</p>
+                      {note && <p className="mt-1 text-[11px] text-primary">Note: {note}</p>}
+                    </TableCell>
+                    <TableCell className="hidden text-xs md:table-cell">{jobTitle}</TableCell>
                     <TableCell className="hidden text-xs md:table-cell">{ago(a.created_at)}</TableCell>
                     <TableCell><StatusPill status={a.status} testId={`status-applicant-${a.id}`} /></TableCell>
-                    <TableCell><div className="flex justify-end items-center gap-1">
-                      {(a.status === 'applied' || a.status === 'viewed') && (
+                    <TableCell>
+                      <div className="flex flex-wrap justify-end items-center gap-1">
                         <Button
                           size="sm"
-                          variant="outline"
-                          onClick={() => setInviteApp({ id: a.id, label, jobTitle })}
-                          data-testid={`button-invite-app-${a.id}`}
-                          title="Send hiring invitation"
+                          variant="ghost"
+                          title="Private recruiter note"
+                          onClick={() => { setNoteAppId(a.id); setNoteDraft(note || ''); }}
                         >
-                          <Mail className="mr-1 h-3.5 w-3.5" />
-                          Invite
+                          <StickyNote className="h-3.5 w-3.5" />
                         </Button>
-                      )}
-                      {(a.status === 'shortlisted' || a.status === 'hired') && (
-                        <Link href="/employer/messages">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            data-testid={`button-chat-app-${a.id}`}
-                          >
-                            <MessageSquare className="mr-1 h-3.5 w-3.5" />
-                            Chat
+                        {(a.status === 'applied' || a.status === 'viewed') && (
+                          <Button size="sm" variant="outline" onClick={() => setInviteApp({ id: a.id, label, jobTitle })} data-testid={`button-invite-app-${a.id}`}>
+                            <Mail className="mr-1 h-3.5 w-3.5" /> Invite
                           </Button>
-                        </Link>
-                      )}
-                      {NEXT[a.status].length === 0 ? <span className="text-xs text-muted-foreground ml-1">Final</span> : NEXT[a.status].map((s) => (
-                        <Button key={s} size="sm" variant={s === 'rejected' ? 'ghost' : 'outline'} className="capitalize" onClick={() => handleStatusChange(a.id, s, label)} data-testid={`button-${s}-${a.id}`}>{s === 'viewed' ? 'Mark viewed' : s === 'rejected' ? 'Reject' : s}</Button>
-                      ))}
-                    </div></TableCell>
+                        )}
+                        {isLive && ['shortlisted', 'interview_scheduled', 'viewed'].includes(a.status) && (
+                          <Button size="sm" variant="outline" onClick={() => setScheduleApp({ id: a.id, label, jobTitle })}>
+                            <CalendarClock className="mr-1 h-3.5 w-3.5" /> Interview
+                          </Button>
+                        )}
+                        {['shortlisted', 'interview_scheduled', 'selected', 'hired', 'joined'].includes(a.status) && (
+                          <Link href="/employer/messages">
+                            <Button size="sm" variant="secondary" data-testid={`button-chat-app-${a.id}`}>
+                              <MessageSquare className="mr-1 h-3.5 w-3.5" /> Chat
+                            </Button>
+                          </Link>
+                        )}
+                        {NEXT[a.status].map((s) => (
+                          <Button
+                            key={s}
+                            size="sm"
+                            variant={s === 'rejected' ? 'ghost' : 'outline'}
+                            className="capitalize text-xs"
+                            onClick={() => handleStatusChange(a.id, s, label)}
+                            data-testid={`button-${s}-${a.id}`}
+                          >
+                            {s === 'viewed' ? 'Viewed' : s.replace('_', ' ')}
+                          </Button>
+                        ))}
+                      </div>
+                    </TableCell>
                   </TableRow>
                 );
               })}
@@ -669,12 +1278,69 @@ export function EmployerApplicants() {
           </Table>
         </div>
       )}
-      <InviteApplicantDialog
-        app={inviteApp}
-        open={Boolean(inviteApp)}
-        onOpenChange={(o) => { if (!o) setInviteApp(null); }}
-        onSuccess={() => { refreshLive(); }}
-      />
+
+      {/* Private Recruiter Note Dialog */}
+      <Dialog open={Boolean(noteAppId)} onOpenChange={(o) => !o && setNoteAppId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Private Recruiter Note</DialogTitle>
+            <DialogDescription>Saved for hiring team context only — never shown to workers.</DialogDescription>
+          </DialogHeader>
+          <Textarea rows={3} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="Screening notes, route familiarity, shift fit..." />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setNoteAppId(null)}>Cancel</Button>
+            <Button onClick={savePrivateNote}>Save Note</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Schedule Interview Dialog */}
+      <Dialog open={Boolean(scheduleApp)} onOpenChange={(o) => !o && setScheduleApp(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Schedule Interview · {scheduleApp?.label}</DialogTitle>
+            <DialogDescription>{scheduleApp?.jobTitle}</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleScheduleSubmit} className="space-y-3 text-xs">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>Date &amp; Time</Label>
+                <Input type="datetime-local" value={schedDate} onChange={(e) => setSchedDate(e.target.value)} required />
+              </div>
+              <div className="space-y-1">
+                <Label>Interview Mode</Label>
+                <Select value={schedMode} onValueChange={(v) => setSchedMode(v as typeof schedMode)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="hub_walkin">Hub Walk-In</SelectItem>
+                    <SelectItem value="in_person">Office Meet</SelectItem>
+                    <SelectItem value="phone">Phone Screening</SelectItem>
+                    <SelectItem value="video">Video Call</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Hub Address / Call Instructions</Label>
+              <Input value={schedLoc} onChange={(e) => setSchedLoc(e.target.value)} placeholder="e.g. Dwarka Sector 12 Hub Gate 2" required />
+            </div>
+            <div className="space-y-1">
+              <Label>Interviewer Name (Optional)</Label>
+              <Input value={schedInterviewer} onChange={(e) => setSchedInterviewer(e.target.value)} placeholder="e.g. Hub Supervisor" />
+            </div>
+            <div className="space-y-1">
+              <Label>Note for Candidate (Optional)</Label>
+              <Textarea rows={2} value={schedNote} onChange={(e) => setSchedNote(e.target.value)} />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setScheduleApp(null)}>Cancel</Button>
+              <Button type="submit" disabled={schedBusy}>{schedBusy ? 'Scheduling...' : 'Send Interview Invite'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <InviteApplicantDialog app={inviteApp} open={Boolean(inviteApp)} onOpenChange={(o) => { if (!o) setInviteApp(null); }} onSuccess={refreshLive} />
     </div>
   );
 }
@@ -691,9 +1357,8 @@ function InviteApplicantDialog({
   onSuccess?: () => void;
 }) {
   const { toast } = useToast();
-  const [message, setMessage] = useState('Hi, we reviewed your application on FleetWala and would like to invite you to discuss our active logistics opening.');
+  const [message, setMessage] = useState('Hi, we reviewed your application on FleetWala and would like to invite you to discuss our delivery role.');
   const [sending, setSending] = useState(false);
-
   if (!app) return null;
 
   const handleSend = async () => {
@@ -701,26 +1366,12 @@ function InviteApplicantDialog({
     try {
       const res = await createLiveApplicationInvitation(app.id, message.trim());
       if (!res.ok) {
-        toast({
-          title: 'Invitation failed',
-          description: res.error || 'Could not send invitation.',
-          variant: 'destructive',
-        });
-        setSending(false);
+        toast({ title: 'Invitation failed', description: res.error, variant: 'destructive' });
         return;
       }
-      toast({
-        title: 'Invitation sent',
-        description: `Candidate ${app.label} has been invited to discuss ${app.jobTitle}.`,
-      });
+      toast({ title: 'Invitation sent', description: `${app.label} invited for ${app.jobTitle}.` });
       onOpenChange(false);
       onSuccess?.();
-    } catch (err: any) {
-      toast({
-        title: 'Error sending invitation',
-        description: err.message,
-        variant: 'destructive',
-      });
     } finally {
       setSending(false);
     }
@@ -731,34 +1382,16 @@ function InviteApplicantDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Send Hiring Invitation</DialogTitle>
-          <DialogDescription>
-            Invite candidate {app.label} for "{app.jobTitle}".
-          </DialogDescription>
+          <DialogDescription>Invite {app.label} for &ldquo;{app.jobTitle}&rdquo;.</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 py-2">
-          <div className="space-y-2">
-            <Label htmlFor="inv-app-note">Invitation Message (Optional)</Label>
-            <Textarea
-              id="inv-app-note"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Add details about interview shift, timings, or warehouse location..."
-              className="min-h-[100px] text-sm"
-              maxLength={1000}
-            />
-            <p className="text-[11px] text-muted-foreground text-right">{message.length} / 1000</p>
-          </div>
-          <div className="rounded-lg bg-plate/20 p-3 text-xs text-muted-foreground">
-            Once accepted by the worker, direct in-app chat is immediately activated in your Messages tab.
-          </div>
+        <div className="space-y-3 py-2 text-xs">
+          <Label htmlFor="inv-app-note">Invitation Message</Label>
+          <Textarea id="inv-app-note" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={1000} rows={4} />
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
-            Cancel
-          </Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>Cancel</Button>
           <Button onClick={handleSend} disabled={sending} data-testid="button-confirm-app-invite">
-            {sending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Send Invitation
+            {sending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />} Send Invitation
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -771,19 +1404,16 @@ function InviteCandidateDialog({
   open,
   onOpenChange,
   jobs,
-  onSuccess,
 }: {
   candidate: Candidate | null;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   jobs: Job[];
-  onSuccess?: () => void;
 }) {
   const { toast } = useToast();
-  const [selectedJobId, setSelectedJobId] = useState<string>('general');
-  const [message, setMessage] = useState('Hi, we reviewed your profile on FleetWala and would like to invite you to discuss our active logistics opening.');
+  const [selectedJobId, setSelectedJobId] = useState('general');
+  const [message, setMessage] = useState('Hi, we saw your delivery profile on FleetWala and want to discuss an opening in your area.');
   const [sending, setSending] = useState(false);
-
   if (!candidate) return null;
 
   const handleSend = async () => {
@@ -792,26 +1422,11 @@ function InviteCandidateDialog({
       const jobId = selectedJobId === 'general' ? null : selectedJobId;
       const res = await createLiveCandidateInvitation(candidate.id, jobId, message.trim());
       if (!res.ok) {
-        toast({
-          title: 'Invitation failed',
-          description: res.error || 'Could not send invitation.',
-          variant: 'destructive',
-        });
-        setSending(false);
+        toast({ title: 'Invitation failed', description: res.error, variant: 'destructive' });
         return;
       }
-      toast({
-        title: 'Invitation sent',
-        description: `Candidate ${candidate.code} has been invited.`,
-      });
+      toast({ title: 'Invitation sent', description: `${candidate.code} notified cleanly.` });
       onOpenChange(false);
-      if (onSuccess) onSuccess();
-    } catch (err: any) {
-      toast({
-        title: 'Error',
-        description: err?.message || 'Failed to send invitation.',
-        variant: 'destructive',
-      });
     } finally {
       setSending(false);
     }
@@ -821,59 +1436,35 @@ function InviteCandidateDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Invite Candidate</DialogTitle>
-          <DialogDescription>
-            Send an in-app hiring invitation to candidate <strong>{candidate.code}</strong>.
-          </DialogDescription>
+          <DialogTitle>Invite Candidate {candidate.code}</DialogTitle>
+          <DialogDescription>{candidate.area} · {candidate.experience} · {candidate.vehicle}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 py-2">
-          <div className="rounded-lg border bg-muted/40 p-3 text-xs space-y-1">
-            <div className="flex justify-between font-medium">
-              <span>Candidate: {candidate.code}</span>
-              <span className="text-primary font-semibold">{candidate.area}</span>
-            </div>
-            <p className="text-muted-foreground">{candidate.experience} · {candidate.vehicle}</p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Select Job Opening</Label>
+        <div className="space-y-3 text-xs">
+          <div className="space-y-1">
+            <Label>Job Opening</Label>
             <Select value={selectedJobId} onValueChange={setSelectedJobId}>
-              <SelectTrigger data-testid="select-invite-job">
-                <SelectValue placeholder="Choose job opening" />
-              </SelectTrigger>
+              <SelectTrigger data-testid="select-invite-job"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="general">General Logistics Opportunity</SelectItem>
-                {jobs.map((j) => (
-                  <SelectItem key={j.id} value={j.id}>{j.title} ({j.area})</SelectItem>
-                ))}
+                <SelectItem value="general">General Delivery Role</SelectItem>
+                {jobs.map((j) => <SelectItem key={j.id} value={j.id}>{j.title}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Invitation Message</Label>
-            <Textarea
-              rows={3}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Add details about the shift, depot location, and compensation..."
-              data-testid="input-invite-message"
-            />
+          <div className="space-y-1">
+            <Label>Message</Label>
+            <Textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} data-testid="input-invite-message" />
           </div>
         </div>
-        <DialogFooter className="gap-2">
-          <Button variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button disabled={sending} onClick={handleSend} data-testid="button-confirm-invite">
-            {sending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Send className="mr-1.5 h-4 w-4" />}
-            Send Invitation
-          </Button>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>Cancel</Button>
+          <Button disabled={sending} onClick={handleSend} data-testid="button-confirm-invite">Send Invitation</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
+
+const SAVED_CANDIDATES_KEY = 'fleetwala.v2.saved_candidates';
 
 export function EmployerCandidates() {
   const { state, jobs, orgName } = useEmployer();
@@ -881,8 +1472,13 @@ export function EmployerCandidates() {
   const { toast } = useToast();
   const [city, setCity] = useState('Delhi NCR');
   const [area, setArea] = useState('all');
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [compareJobId, setCompareJobId] = useState<string>('none');
   const [liveCandidates, setLiveCandidates] = useState<Candidate[] | null>(null);
   const [inviting, setInviting] = useState<Candidate | null>(null);
+  const [savedIds, setSavedIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(SAVED_CANDIDATES_KEY) || '[]'); } catch { return []; }
+  });
 
   useEffect(() => {
     if (liveMode && session) {
@@ -892,119 +1488,244 @@ export function EmployerCandidates() {
     }
   }, [session, city, area]);
 
-  const availableAreas = useMemo(() => {
-    if (city === 'all' || !CITIES[city]) return [];
-    return CITIES[city];
-  }, [city]);
+  const availableAreas = useMemo(() => (city === 'all' ? [] : getLocalitiesForCity(city)), [city]);
+  const compareJob = useMemo(() => jobs.find((j) => j.id === compareJobId) ?? null, [jobs, compareJobId]);
+
+  const toggleSaveCandidate = (id: string) => {
+    const next = savedIds.includes(id) ? savedIds.filter((x) => x !== id) : [...savedIds, id];
+    setSavedIds(next);
+    try { localStorage.setItem(SAVED_CANDIDATES_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    toast({ title: savedIds.includes(id) ? 'Removed from saved' : 'Candidate saved to shortlist' });
+  };
 
   const candidatesSource = liveMode ? (liveCandidates ?? []) : state.candidates;
   const list = useMemo(() => {
-    return candidatesSource.filter((c) => {
-      if (city !== 'all' && c.city && !c.city.toLowerCase().includes(city.toLowerCase()) && !c.area.toLowerCase().includes(city.toLowerCase())) {
-        return false;
-      }
-      if (area !== 'all' && !c.area.toLowerCase().includes(area.toLowerCase())) {
-        return false;
-      }
-      return true;
-    });
-  }, [candidatesSource, city, area]);
+    return candidatesSource
+      .filter((c) => {
+        if (savedOnly && !savedIds.includes(c.id)) return false;
+        if (city !== 'all' && !locationMatchesQuery(c.city, c.area, city)) return false;
+        if (area !== 'all' && !locationMatchesQuery(c.city, c.area, area)) return false;
+        return true;
+      })
+      .map((c) => {
+        if (!compareJob) return { candidate: c, matchScore: null as number | null };
+        const pseudoWorker: WorkerProfile = {
+          first_name: c.code,
+          city: c.city,
+          area: c.area,
+          experience: c.experience,
+          vehicle: c.vehicle,
+          own_vehicle: c.own_vehicle,
+          has_driving_licence: c.has_driving_licence ?? true,
+          available: c.available,
+          discoverable: true,
+        };
+        return { candidate: c, matchScore: evaluateJobMatch(pseudoWorker, compareJob).score };
+      })
+      .sort((a, b) => (b.matchScore ?? 0) - (a.matchScore ?? 0));
+  }, [candidatesSource, city, area, savedOnly, savedIds, compareJob]);
 
   return (
-    <div>
+    <div className="space-y-4">
       <PageHeader
         eyebrow={`${orgName} · employer`}
         title="Find Candidates"
-        description="Anonymised cards of workers who opted in to discovery. Contact details are masked until authorized."
+        description="Anonymised cards of delivery workers who opted in to discovery. Compare against any open role cleanly."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Select value={city} onValueChange={(v) => { setCity(v); setArea('all'); }}>
-              <SelectTrigger className="w-44" data-testid="select-candidate-city">
-                <SelectValue placeholder="Region" />
-              </SelectTrigger>
+              <SelectTrigger className="w-40 text-xs" data-testid="select-candidate-city"><SelectValue placeholder="Region" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Regions</SelectItem>
-                {CITY_NAMES.map((c) => (
-                  <SelectItem key={c} value={c}>{c}</SelectItem>
-                ))}
+                <SelectItem value="all">All India</SelectItem>
+                {ALL_CITIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
               </SelectContent>
             </Select>
 
             {availableAreas.length > 0 && (
               <Select value={area} onValueChange={setArea}>
-                <SelectTrigger className="w-44" data-testid="select-candidate-area">
-                  <SelectValue placeholder="Locality" />
-                </SelectTrigger>
+                <SelectTrigger className="w-40 text-xs" data-testid="select-candidate-area"><SelectValue placeholder="Locality" /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All {city} Localities</SelectItem>
-                  {availableAreas.map((a) => (
-                    <SelectItem key={a} value={a}>{a}</SelectItem>
-                  ))}
+                  <SelectItem value="all">All {city} Areas</SelectItem>
+                  {availableAreas.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}
                 </SelectContent>
               </Select>
             )}
 
-            <Link href="/employer/applicants">
-              <Button size="sm" variant="outline" className="hidden sm:inline-flex">
-                <Users className="mr-1.5 h-3.5 w-3.5" />
-                View Applicants
-              </Button>
-            </Link>
+            <Select value={compareJobId} onValueChange={setCompareJobId}>
+              <SelectTrigger className="w-48 text-xs"><SelectValue placeholder="Compare with job..." /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">No job comparison</SelectItem>
+                {jobs.map((j) => <SelectItem key={j.id} value={j.id}>Compare: {j.title}</SelectItem>)}
+              </SelectContent>
+            </Select>
+
+            <Button size="sm" variant={savedOnly ? 'default' : 'outline'} onClick={() => setSavedOnly(!savedOnly)} className="text-xs">
+              <Bookmark className="mr-1 h-3.5 w-3.5" /> Saved ({savedIds.length})
+            </Button>
           </div>
         }
       />
 
-      <div className="mb-4 rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <span className="flex items-center gap-1.5">
-          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+          <ShieldCheck className="h-4 w-4 text-signal shrink-0" />
           <span>
             <strong>Privacy Protection:</strong> Candidates appear under cryptographic handles (e.g. <code>FW-492E4A</code>) to protect worker phone numbers and identity until invited or unlocked.
           </span>
         </span>
-        <Link href="/employer/applicants" className="font-semibold text-primary underline shrink-0">
-          Go to Applicants &rarr;
-        </Link>
+        <Link href="/employer/applicants" className="font-semibold text-primary underline shrink-0">Go to Applicants →</Link>
       </div>
 
       {list.length === 0 ? (
         <EmptyState
           icon={UsersRound}
-          title={`No discoverable candidates found in ${area !== 'all' ? area : city !== 'all' ? city : 'this region'}`}
-          body="Workers must enable discoverability in their profile to appear here. If testing with a real Worker account, verify discoverability is ON."
+          title={`No discoverable candidates in ${area !== 'all' ? area : city !== 'all' ? city : 'this view'}`}
+          body="Workers must enable discoverability in their profile to appear here."
         />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {list.map((c, i) => (
-            <article key={c.id} className="rise rounded-xl border bg-card p-4 space-y-3" style={{ animationDelay: `${i * 40}ms` }} data-testid={`card-candidate-${c.id}`}>
-              <div className="flex items-center justify-between">
-                <span className="rounded bg-tarmac px-2 py-1 font-mono text-sm font-bold text-plate">{c.code}</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-600">
-                  <ShieldCheck className="h-3 w-3" />
-                  Masked ID
-                </span>
+          {list.map(({ candidate: c, matchScore }) => {
+            const isSaved = savedIds.includes(c.id);
+            return (
+              <article key={c.id} className="rise rounded-xl border bg-card p-4 space-y-3 shadow-xs" data-testid={`card-candidate-${c.id}`}>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="rounded bg-sidebar px-2 py-1 font-mono text-xs font-bold text-accent">{c.code}</span>
+                  <div className="flex items-center gap-1">
+                    {matchScore !== null && (
+                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">{matchScore}% fit</span>
+                    )}
+                    <button type="button" onClick={() => toggleSaveCandidate(c.id)} aria-label="Bookmark candidate" className="p-1 text-muted-foreground hover:text-primary">
+                      {isSaved ? <BookmarkCheck className="h-4 w-4 text-primary" /> : <Bookmark className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold">{c.area}, {c.city}</p>
+                  <p className="text-xs text-muted-foreground">{c.experience} · {c.vehicle}{c.own_vehicle ? ' (own)' : ''}</p>
+                </div>
+                <div className="flex flex-wrap gap-1">{c.skills.map((s) => <span key={s} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{s}</span>)}</div>
+                <div className="flex items-center justify-between border-t border-dashed pt-3">
+                  <span className={cn('text-xs font-medium', c.available ? 'text-signal' : 'text-muted-foreground')}>{c.available ? 'Available now' : 'Not immediate'}</span>
+                  <Button size="sm" variant="outline" onClick={() => setInviting(c)} data-testid={`button-invite-${c.id}`}>
+                    <Send className="mr-1 h-3.5 w-3.5" /> Invite
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <InviteCandidateDialog candidate={inviting} open={Boolean(inviting)} onOpenChange={(o) => { if (!o) setInviting(null); }} jobs={jobs} />
+    </div>
+  );
+}
+
+export function EmployerInterviews() {
+  const { interviews, orgName, refreshLive } = useEmployer();
+  const { toast } = useToast();
+
+  const updateOutcome = async (id: string, status: 'completed' | 'cancelled' | 'no_show') => {
+    const res = await updateLiveInterviewOutcome(id, status);
+    if (!res.ok) {
+      toast({ title: 'Could not update interview', description: res.error, variant: 'destructive' });
+      return;
+    }
+    toast({ title: `Interview marked ${status.replace('_', ' ')}` });
+    refreshLive();
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        eyebrow={`${orgName} · employer`}
+        title="Scheduled Interviews"
+        description="Schedule interviews from the Applicants pipeline and record final outcomes."
+      />
+      {interviews.length === 0 ? (
+        <EmptyState
+          icon={CalendarClock}
+          title="No interviews scheduled yet"
+          body="Open any shortlisted applicant and tap Interview to assign a hub walk-in, phone, or video slot."
+          action={<Link href="/employer/applicants" className="font-semibold text-primary underline">Go to Applicants</Link>}
+        />
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {interviews.map((iv) => (
+            <article key={iv.id} className="rounded-xl border bg-card p-4 space-y-3 shadow-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-mono font-bold text-xs text-primary">{iv.candidate_code || 'Candidate'}</p>
+                  <p className="font-bold text-sm">{iv.job_title}</p>
+                </div>
+                <StatusPill status={iv.status} />
               </div>
-              <div>
-                <p className="text-sm font-semibold">{c.area}</p>
-                <p className="text-xs text-muted-foreground">{c.experience} · {c.vehicle}{c.own_vehicle ? ' (own vehicle)' : ''}</p>
+              <div className="text-xs space-y-1 text-muted-foreground">
+                <p><strong>Time:</strong> {istStamp(iv.scheduled_at)}</p>
+                <p><strong>Mode:</strong> {iv.interview_mode.replace('_', ' ')} · {iv.location_or_details}</p>
+                {iv.worker_note && <p className="text-foreground"><strong>Worker note:</strong> {iv.worker_note}</p>}
               </div>
-              <div className="flex flex-wrap gap-1">{c.skills.map((s) => <span key={s} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{s}</span>)}</div>
-              <p className="text-[11px] text-muted-foreground">{c.languages.join(', ')}</p>
-              <div className="flex items-center justify-between border-t border-dashed pt-3">
-                <span className={cn('text-xs font-medium', c.available ? 'text-signal' : 'text-muted-foreground')}>{c.available ? 'Available now' : 'Not available'}</span>
-                <Button size="sm" variant="outline" onClick={() => setInviting(c)} data-testid={`button-invite-${c.id}`}>
-                  <Send className="mr-1 h-3.5 w-3.5" />Invite
-                </Button>
-              </div>
+              {['scheduled', 'accepted', 'reschedule_requested'].includes(iv.status) && (
+                <div className="flex flex-wrap gap-2 border-t pt-2.5">
+                  <Button size="sm" variant="outline" onClick={() => updateOutcome(iv.id, 'completed')} className="text-xs">Mark Completed</Button>
+                  <Button size="sm" variant="ghost" onClick={() => updateOutcome(iv.id, 'no_show')} className="text-xs">No-Show</Button>
+                  <Button size="sm" variant="ghost" onClick={() => updateOutcome(iv.id, 'cancelled')} className="text-xs text-destructive">Cancel</Button>
+                </div>
+              )}
             </article>
           ))}
         </div>
       )}
-      <InviteCandidateDialog
-        candidate={inviting}
-        open={Boolean(inviting)}
-        onOpenChange={(o) => { if (!o) setInviting(null); }}
-        jobs={jobs}
+    </div>
+  );
+}
+
+export function EmployerNotifications() {
+  const { orgName } = useEmployer();
+  const { session } = useSession();
+  const [notices, setNotices] = useState<Notice[]>([]);
+
+  const load = () => {
+    if (liveMode && session) {
+      getLiveNotifications().then((n) => n && setNotices(n));
+    }
+  };
+  useEffect(() => { load(); }, [session]);
+
+  const unread = notices.filter((n) => !n.read).length;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <PageHeader
+        eyebrow={`${orgName} · employer`}
+        title="Employer Notifications"
+        description={`${unread} unread notifications`}
+        actions={
+          <Button variant="outline" size="sm" disabled={unread === 0} onClick={async () => { await markAllLiveNotificationsRead(); load(); }}>
+            <CheckCheck className="mr-1.5 h-4 w-4" /> Mark all read
+          </Button>
+        }
       />
+      {notices.length === 0 ? (
+        <EmptyState icon={Bell} title="No notifications yet" body="New applications, interview responses, and moderation updates appear here." />
+      ) : (
+        <ul className="divide-y rounded-xl border bg-card">
+          {notices.map((n) => (
+            <li key={n.id} className={cn('flex items-start justify-between gap-3 p-4', !n.read && 'bg-primary/5')}>
+              <div>
+                <p className="font-semibold text-sm">{n.title}</p>
+                <p className="text-xs text-muted-foreground">{n.body}</p>
+                <p className="mt-1 font-mono text-[10px] text-muted-foreground">{ago(n.at)}</p>
+              </div>
+              {!n.read && (
+                <button type="button" onClick={async () => { await markLiveNotificationRead(n.id); load(); }} className="text-xs text-primary underline">
+                  Mark read
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -1017,15 +1738,15 @@ export function EmployerBilling() {
       price: '\u20B999',
       unit: '/ posting',
       description: 'Single verified listing active for 30 calendar days across city search.',
-      features: ['Published after moderation', 'Unlimited applicant views', 'Applicant status tracking (Shortlist, Hire, Reject)', 'Zero hidden commission'],
+      features: ['Published after moderation', 'Unlimited applicant views', '7-stage ATS tracking', 'Zero hidden commission'],
       gateStatus: 'Gated in Pre-Production',
     },
     {
       name: 'Candidate Contact Unlock',
       price: '\u20B910',
       unit: '/ unlock',
-      description: 'Unlock verified contact details (full name & phone) for an opted-in candidate.',
-      features: ['Worker discoverability consent verified', 'Direct WhatsApp & phone connect', 'Single-org lifetime unlock', 'Instant audit logging'],
+      description: 'Future consent-verified contact unlock for opted-in candidates.',
+      features: ['Worker discoverability consent verified', 'Single-org unlock', 'Audited privacy boundary'],
       gateStatus: 'Gated in Pre-Production',
     },
     {
@@ -1033,7 +1754,7 @@ export function EmployerBilling() {
       price: '\u20B93,499',
       unit: '/ month + GST',
       description: 'High-volume hiring package for logistics hubs and DSP partners.',
-      features: ['Up to 10 active job listings', 'Priority moderation queue', '50 candidate unlocks included', '3 recruiter team seats'],
+      features: ['Up to 10 active listings', 'Priority moderation queue', 'Recruiter seats'],
       gateStatus: 'Coming in Production',
     },
   ];
@@ -1043,59 +1764,43 @@ export function EmployerBilling() {
       <PageHeader
         eyebrow={`${orgName} · employer`}
         title="Billing & Pricing"
-        description="Official PRD baseline pricing. Real payments remain strictly disabled during pre-production."
+        description="Official baseline pricing. Online payments remain strictly disabled until post-staging activation."
       />
-
       <div className="mb-6 rounded-xl border border-dashed border-primary/30 bg-primary/5 p-4 text-xs space-y-2" role="status">
         <p className="flex items-center gap-2 font-bold text-foreground">
-          <CreditCard className="h-4 w-4 text-primary" />
-          Pre-Production Payment Gate Active (Owner Decision #8)
+          <CreditCard className="h-4 w-4 text-primary" /> Pre-Production Payment Gate Active (billing_settings.enabled = false)
         </p>
         <p className="text-muted-foreground">
-          Real payment processing is disabled until a payment gateway (Razorpay vs Cashfree) is selected and sandbox API keys are provisioned. The database schema (Migration 008: <code className="font-mono">billing_settings</code>) enforces server-side pricing authority of <strong>\u20B999 per job</strong> and <strong>\u20B910 per candidate unlock</strong> with idempotency and webhook replay defense.
+          Server-side pricing is fixed at <strong>₹99 per job</strong> and <strong>₹10 per candidate unlock</strong>. Payment gateway checkout remains locked until gateway activation.
         </p>
       </div>
-
       <div className="grid gap-4 lg:grid-cols-3">
         {pricingModels.map((p) => (
           <div key={p.name} className="flex flex-col rounded-2xl border bg-card p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">{p.name}</h2>
-              <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-mono text-muted-foreground">
-                {p.gateStatus}
-              </span>
+              <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-mono text-muted-foreground">{p.gateStatus}</span>
             </div>
             <p className="mt-3 font-display text-3xl font-extrabold">
-              {p.price}
-              <span className="ml-1 text-xs font-normal text-muted-foreground">{p.unit}</span>
+              {p.price}<span className="ml-1 text-xs font-normal text-muted-foreground">{p.unit}</span>
             </p>
             <p className="mt-1 text-xs text-muted-foreground">{p.description}</p>
             <ul className="mt-4 flex-1 space-y-1.5 text-xs text-muted-foreground">
               {p.features.map((f) => (
                 <li key={f} className="flex items-start gap-1.5 border-b border-dashed pb-1.5">
-                  <span className="text-primary font-bold">✓</span>
-                  <span>{f}</span>
+                  <span className="text-primary font-bold">✓</span><span>{f}</span>
                 </li>
               ))}
             </ul>
-            <Button className="mt-5 text-xs" variant="outline" disabled data-testid={`button-plan-${p.name.toLowerCase().replace(/\s+/g, '-')}`}>
-              Payments Disabled in Pre-Production
-            </Button>
+            <Button className="mt-5 text-xs" variant="outline" disabled>Payments Disabled in Pre-Production</Button>
           </div>
         ))}
       </div>
-
-      <h2 className="mb-3 mt-8 text-base font-bold">Invoices & Statements</h2>
-      <EmptyState
-        icon={CreditCard}
-        title="No invoices in pre-production"
-        body="GST-compliant tax invoices and Razorpay/Cashfree transaction receipts will appear here once gateway webhook verification is activated."
-      />
     </div>
   );
 }
 
-const inviteSchema = z.object({ name: z.string().trim().min(2, 'Enter a display name').max(40), role: z.enum(['Recruiter', 'Viewer']) });
+const inviteSchema = z.object({ name: z.string().trim().min(2, 'Enter a display name').max(40), role: z.enum(['Hiring Manager', 'Recruiter', 'Viewer']) });
 type InviteForm = z.infer<typeof inviteSchema>;
 
 export function EmployerTeam() {
@@ -1104,56 +1809,96 @@ export function EmployerTeam() {
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const form = useForm<InviteForm>({ resolver: zodResolver(inviteSchema), defaultValues: { name: '', role: 'Recruiter' } });
+
   const submit = (v: InviteForm) => {
     if (isLive) {
-      toast({
-        title: 'Multi-seat invites unavailable yet',
-        description: 'Organization seat invitations require verified email delivery (Custom SMTP) before activation.',
-        variant: 'destructive',
-      });
+      toast({ title: 'Multi-seat invites unavailable pre-SMTP', description: 'Single-owner workspace is active cleanly.', variant: 'destructive' });
       setOpen(false);
       return;
     }
     actions.inviteMember(v.name, v.role as TeamMember['role']);
     toast({ title: 'Invite recorded', description: `${v.name} added as ${v.role}.` });
-    form.reset(); setOpen(false);
+    form.reset();
+    setOpen(false);
   };
+
   return (
     <div className="max-w-3xl">
-      <PageHeader eyebrow={`${orgName} · employer`} title="Team" description="Manage recruiting collaborators and hiring managers for your organization."
-        actions={!isLive ? <Button onClick={() => setOpen(true)} data-testid="button-invite-member"><UserPlus className="mr-1.5 h-4 w-4" />Invite</Button> : undefined} />
+      <PageHeader
+        eyebrow={`${orgName} · employer`}
+        title="Team & Access"
+        description="Manage recruiter and hiring-manager collaborators for your organization."
+        actions={!isLive ? <Button onClick={() => setOpen(true)} data-testid="button-invite-member"><UserPlus className="mr-1.5 h-4 w-4" /> Invite</Button> : undefined}
+      />
       {isLive ? (
         <EmptyState
           icon={Users}
           title="Single-owner organization active"
-          body="Your verified employer owner membership is active. Additional recruiter seat invitations will be enabled once Custom SMTP is configured."
+          body="Your verified employer owner membership is active. Additional team seat invites activate alongside Custom SMTP."
         />
-      ) : state.team.length === 0 ? <EmptyState icon={Users} title="No teammates" body="Invite a recruiter to help review applicants." /> : (
+      ) : state.team.length === 0 ? (
+        <EmptyState icon={Users} title="No teammates" body="Invite a recruiter to collaborate cleanly." />
+      ) : (
         <ul className="divide-y rounded-xl border bg-card">
           {state.team.map((m) => (
             <li key={m.id} className="flex items-center gap-3 p-4" data-testid={`row-member-${m.id}`}>
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tarmac font-mono text-xs font-bold text-plate">{m.name.slice(0, 2).toUpperCase()}</span>
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-sidebar font-mono text-xs font-bold text-accent">{m.name.slice(0, 2).toUpperCase()}</span>
               <div className="flex-1"><p className="font-medium">{m.name}</p><p className="text-xs text-muted-foreground">{m.role}</p></div>
               <StatusPill status={m.status} />
-              {m.role !== 'Owner' && <Button size="sm" variant="ghost" onClick={() => actions.removeMember(m.id)} aria-label={`Remove ${m.name}`} data-testid={`button-remove-${m.id}`}><Trash2 className="h-4 w-4" /></Button>}
+              {m.role !== 'Owner' && <Button size="sm" variant="ghost" onClick={() => actions.removeMember(m.id)} aria-label={`Remove ${m.name}`}><Trash2 className="h-4 w-4" /></Button>}
             </li>
           ))}
         </ul>
       )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Invite teammate</DialogTitle><DialogDescription>Send an internal invitation to a recruiting teammate.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Invite teammate</DialogTitle><DialogDescription>Send an organization invitation.</DialogDescription></DialogHeader>
           <Form {...form}>
             <form onSubmit={form.handleSubmit(submit)} className="space-y-4">
               <FormField control={form.control} name="name" render={({ field }) => (<FormItem><FormLabel>Display name</FormLabel><FormControl><Input {...field} data-testid="input-member-name" /></FormControl><FormMessage /></FormItem>)} />
               <FormField control={form.control} name="role" render={({ field }) => (
-                <FormItem><FormLabel>Role</FormLabel><Select value={field.value} onValueChange={field.onChange}><FormControl><SelectTrigger data-testid="select-member-role"><SelectValue /></SelectTrigger></FormControl>
-                  <SelectContent><SelectItem value="Recruiter">Recruiter</SelectItem><SelectItem value="Viewer">Viewer</SelectItem></SelectContent></Select></FormItem>)} />
-              <DialogFooter><Button type="submit" data-testid="button-send-invite">Record invite</Button></DialogFooter>
+                <FormItem><FormLabel>Role</FormLabel><Select value={field.value} onValueChange={field.onChange}><FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                  <SelectContent><SelectItem value="Hiring Manager">Hiring Manager</SelectItem><SelectItem value="Recruiter">Recruiter</SelectItem><SelectItem value="Viewer">Viewer</SelectItem></SelectContent></Select></FormItem>
+              )} />
+              <DialogFooter><Button type="submit">Record invite</Button></DialogFooter>
             </form>
           </Form>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+export function EmployerCompanyProfile() {
+  const { employer, liveOrg, orgName } = useEmployer();
+  const kindLabel = EMPLOYER_BUSINESS_KINDS.find((k) => k.code === employer?.kind)?.label || employer?.kind || 'Logistics Partner';
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-5">
+      <PageHeader
+        eyebrow="Employer Profile"
+        title="Company & Verification Status"
+        description="Public trust details displayed alongside your verified delivery listings."
+      />
+      <div className="rounded-2xl border bg-card p-6 space-y-4 shadow-xs">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Monogram name={orgName} size="lg" />
+            <div>
+              <h2 className="text-xl font-bold">{orgName}</h2>
+              <p className="text-xs text-muted-foreground">{kindLabel}</p>
+            </div>
+          </div>
+          <StatusPill status={employer?.status ?? 'unverified'} />
+        </div>
+        <div className="rounded-xl bg-muted/40 p-4 text-xs space-y-1.5">
+          <p><strong>Organization ID:</strong> <span className="font-mono">{liveOrg?.id || employer?.id || 'Not registered'}</span></p>
+          <p><strong>Verification Policy:</strong> Admin Trust &amp; Safety verifies employer entities before jobs go public.</p>
+          <p className="flex items-center gap-1.5 text-signal font-medium pt-1">
+            <ShieldCheck className="h-4 w-4" /> Bound by FleetWala Zero Registration Fee compliance.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1164,53 +1909,45 @@ export function EmployerMessages() {
   const { toast } = useToast();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeId, setActiveId] = useState('');
+  const [search, setSearch] = useState('');
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [loading, setLoading] = useState(true);
   const endRef = useRef<HTMLDivElement>(null);
 
   const loadConversations = async () => {
     if (liveMode && session) {
-      try {
-        const list = await getLiveConversations();
-        if (list) {
-          setThreads(list);
-          if (list.length > 0 && !activeId) {
-            setActiveId(list[0].id);
-          }
-        }
-      } catch (err: any) {
-        console.error('Error fetching conversations:', err);
-      } finally {
-        setLoading(false);
+      const list = await getLiveConversations();
+      if (list) {
+        setThreads(list);
+        if (list.length > 0 && !activeId) setActiveId(list[0].id);
       }
     }
   };
 
   useEffect(() => {
     loadConversations();
-    const timer = setInterval(loadConversations, 4000);
+    const timer = setInterval(loadConversations, 5000);
     return () => clearInterval(timer);
   }, [session]);
 
-  const activeThread = threads.find((t) => t.id === activeId) || threads[0];
-  const msgCount = activeThread?.messages.length ?? 0;
+  const filteredThreads = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter((t) => `${t.participant} ${t.job_title ?? ''}`.toLowerCase().includes(q));
+  }, [threads, search]);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [msgCount]);
+  const activeThread = filteredThreads.find((t) => t.id === activeId) || filteredThreads[0];
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [activeThread?.messages.length]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const body = text.trim();
     if (!body || !activeThread || sending) return;
-
     setSending(true);
     try {
       const res = await sendLiveMessage(activeThread.id, body.slice(0, 4000));
-      if (!res.ok) {
-        toast({ title: 'Message failed', description: res.error, variant: 'destructive' });
-      } else {
+      if (!res.ok) toast({ title: 'Message failed', description: res.error, variant: 'destructive' });
+      else {
         setText('');
         await loadConversations();
       }
@@ -1221,111 +1958,80 @@ export function EmployerMessages() {
 
   return (
     <div>
-      <PageHeader
-        eyebrow={orgName}
-        title="Messages"
-        description="Direct communication with shortlisted and invited logistics candidates."
-      />
+      <PageHeader eyebrow={orgName} title="Messages" description="Direct communication with shortlisted and invited candidates. Phone numbers stay masked until authorized unlock." />
       {threads.length === 0 ? (
-        <EmptyState
-          icon={MessageSquare}
-          title="No conversations yet"
-          body="When you shortlist an applicant or an applicant accepts your hiring invitation, a conversation appears here."
-        />
+        <EmptyState icon={MessageSquare} title="No conversations yet" body="Shortlist an applicant or send an invitation to open a direct hiring thread." />
       ) : (
         <div className="grid overflow-hidden rounded-2xl border bg-card md:h-[600px] md:grid-cols-[300px_1fr]">
-          <ul className="border-b overflow-y-auto md:border-b-0 md:border-r">
-            {threads.map((t) => {
-              const last = t.messages[t.messages.length - 1];
-              return (
-                <li key={t.id}>
-                  <button
-                    onClick={() => setActiveId(t.id)}
-                    className={cn(
-                      'flex w-full gap-3 p-4 text-left transition-colors border-b last:border-b-0',
-                      t.id === (activeThread?.id) ? 'bg-plate/20 font-medium' : 'hover:bg-muted'
-                    )}
-                    data-testid={`button-thread-${t.id}`}
-                  >
-                    <Monogram name={t.participant} size="sm" />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-1">
-                        <span className="truncate text-sm font-semibold">{t.participant}</span>
-                        {last?.at && (
-                          <span className="text-[10px] text-muted-foreground whitespace-nowrap">
-                            {istStamp(last.at)}
-                          </span>
-                        )}
-                      </span>
-                      {t.job_title && (
-                        <span className="block truncate text-xs text-primary font-medium">
-                          {t.job_title}
+          <div className="border-b md:border-b-0 md:border-r flex flex-col">
+            <div className="p-2.5 border-b">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search threads..." className="h-8 pl-8 text-xs" />
+              </div>
+            </div>
+            <ul className="overflow-y-auto flex-1">
+              {filteredThreads.map((t) => {
+                const last = t.messages[t.messages.length - 1];
+                return (
+                  <li key={t.id}>
+                    <button
+                      onClick={() => setActiveId(t.id)}
+                      className={cn('flex w-full gap-3 p-3.5 text-left transition-colors border-b last:border-b-0', t.id === activeThread?.id ? 'bg-primary/8 font-medium' : 'hover:bg-muted')}
+                      data-testid={`button-thread-${t.id}`}
+                    >
+                      <Monogram name={t.participant} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-semibold">{t.participant}</span>
+                          {last?.at && <span className="text-[10px] text-muted-foreground whitespace-nowrap">{istStamp(last.at)}</span>}
                         </span>
-                      )}
-                      <span className="block truncate text-xs text-muted-foreground mt-0.5">
-                        {last?.text || 'Conversation opened'}
+                        {t.job_title && <span className="block truncate text-[11px] text-primary font-medium">{t.job_title}</span>}
+                        <span className="block truncate text-[11px] text-muted-foreground mt-0.5">{last?.text || 'Conversation opened'}</span>
                       </span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
           {activeThread ? (
             <div className="flex min-h-[440px] flex-col">
-              <div className="border-b px-4 py-3 flex items-center justify-between">
+              <div className="border-b px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold text-sm">{activeThread.participant}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {activeThread.job_title ? `Opening: ${activeThread.job_title} · ` : ''}Phone numbers stay hidden for privacy
-                  </p>
+                  <p className="text-xs text-muted-foreground">{activeThread.job_title ? `${activeThread.job_title} · ` : ''}In-app chat · phone stays protected</p>
                 </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled
+                  title="Direct Call/WhatsApp contact requires consent-verified unlock after billing launch."
+                  className="text-xs"
+                >
+                  <PhoneOff className="mr-1.5 h-3.5 w-3.5" /> Call / WhatsApp Locked
+                </Button>
               </div>
               <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
-                {activeThread.messages.map((m: any) => (
+                {activeThread.messages.map((m) => (
                   <div key={m.id} className={cn('flex', m.from === 'me' && 'justify-end')}>
-                    <div
-                      className={cn(
-                        'max-w-[78%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
-                        m.from === 'me'
-                          ? 'rounded-br-sm bg-primary text-primary-foreground'
-                          : 'rounded-bl-sm bg-muted text-foreground'
-                      )}
-                    >
+                    <div className={cn('max-w-[78%] rounded-2xl px-3.5 py-2 text-sm shadow-xs', m.from === 'me' ? 'rounded-br-sm bg-primary text-primary-foreground' : 'rounded-bl-sm bg-muted text-foreground')}>
                       {m.text}
-                      <span
-                        className={cn(
-                          'mt-1 block font-mono text-[10px]',
-                          m.from === 'me' ? 'text-primary-foreground/70' : 'text-muted-foreground'
-                        )}
-                      >
-                        {istStamp(m.at)}
-                      </span>
+                      <span className={cn('mt-1 block font-mono text-[10px]', m.from === 'me' ? 'text-primary-foreground/70' : 'text-muted-foreground')}>{istStamp(m.at)}</span>
                     </div>
                   </div>
                 ))}
                 <div ref={endRef} />
               </div>
               <form onSubmit={handleSend} className="border-t p-3 flex gap-2 items-center bg-card">
-                <Input
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  placeholder="Type a message to candidate..."
-                  className="flex-1"
-                  maxLength={4000}
-                  disabled={sending}
-                  data-testid="input-employer-message"
-                />
-                <Button type="submit" disabled={!text.trim() || sending} data-testid="button-employer-send">
-                  <Send className="h-4 w-4" />
-                  <span className="sr-only">Send</span>
-                </Button>
+                <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message to candidate..." className="flex-1" maxLength={4000} disabled={sending} data-testid="input-employer-message" />
+                <Button type="submit" disabled={!text.trim() || sending} data-testid="button-employer-send"><Send className="h-4 w-4" /><span className="sr-only">Send</span></Button>
               </form>
             </div>
           ) : (
-            <div className="flex items-center justify-center p-8 text-muted-foreground text-sm">
-              Select a conversation to view messages.
-            </div>
+            <div className="flex items-center justify-center p-8 text-muted-foreground text-sm">Select a conversation to view messages.</div>
           )}
         </div>
       )}

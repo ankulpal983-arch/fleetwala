@@ -67,7 +67,7 @@ export function WorkerOnboardingPage() {
   const [shiftPref, setShiftPref] = useState<string>('Day (9 AM – 6 PM)');
 
   // Step 4: Vehicle & DL
-  const [vehicleMode, setVehicleMode] = useState<string>('two_wheeler');
+  const [vehicleMode, setVehicleMode] = useState<string>('motorcycle');
   const [ownVehicle, setOwnVehicle] = useState(true);
   const [hasDl, setHasDl] = useState(true);
 
@@ -131,7 +131,7 @@ export function WorkerOnboardingPage() {
   const vehicleDisplay = useMemo(() => {
     const mode = DELIVERY_MODES.find((m) => m.code === vehicleMode);
     if (!mode) return 'Two-wheeler';
-    if (vehicleMode === 'two_wheeler') return 'Two-wheeler';
+    if (vehicleMode === 'motorcycle' || vehicleMode === 'scooter') return 'Two-wheeler';
     if (vehicleMode === 'ev_two_wheeler') return 'E-bike';
     if (vehicleMode === 'bicycle') return 'Cycle';
     if (vehicleMode === 'three_wheeler' || vehicleMode === 'mini_truck_van') return 'Three-wheeler';
