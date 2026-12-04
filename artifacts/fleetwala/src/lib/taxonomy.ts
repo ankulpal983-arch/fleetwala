@@ -17,7 +17,7 @@ export const DELIVERY_CATEGORIES = [
   { code: 'bicycle_delivery', label: 'Bicycle Delivery Partner', labelHi: 'साइकिल डिलीवरी पार्टनर', legacy: 'Delivery' },
   { code: 'ev_delivery', label: 'EV Delivery Partner', labelHi: 'EV डिलीवरी पार्टनर', legacy: 'Delivery' },
   { code: 'lcv_driver', label: 'Light Commercial Vehicle Delivery Driver', labelHi: 'लाइट कमर्शियल वाहन ड्राइवर', legacy: 'Delivery' },
-  { code: 'last_mile_associate', label: 'Last-Mile Delivery Associate', labelHi: 'लास्ट-माइल डिलीवरी एसोसिएट', legacy: 'Hub' },
+  { code: 'last_mile_associate', label: 'Last-Mile Delivery Partner', labelHi: 'लास्ट-माइल डिलीवरी पार्टनर', legacy: 'Delivery' },
 ] as const;
 
 export type DeliveryCategoryCode = (typeof DELIVERY_CATEGORIES)[number]['code'];
@@ -83,11 +83,22 @@ const NON_DELIVERY_PATTERNS = [
   /\bsoftware engineer\b/i,
   /\bbeautician\b/i,
   /\bfield sales\b/i,
+  /\bsales executive\b/i,
   /\binsurance agent\b/i,
   /\breceptionist\b/i,
   /\bdata entry\b/i,
   /\bmarketing manager\b/i,
   /\bschool teacher\b/i,
+  /\boffice\s+(staff|assistant|boy|helper|admin)\b/i,
+  /\binventory\s+(staff|clerk|helper|associate|executive|manager)\b/i,
+  /\bwarehouse\s+(packer|sorter|loader|helper|staff|worker|associate|picker)\b/i,
+  /\b(hub|dark[- ]?store)\s+(sorter|packer|loader|picker)\b/i,
+  /\b(cold[- ]?room|order)\s+picker\b/i,
+  /\bforklift\b/i,
+  /\bpallet\s+stacker\b/i,
+  /\btally\s+clerk\b/i,
+  /\b(crate|vegetable|truck)\s+loader\b/i,
+  /\b(packer|sorter|loader)s?\b/i,
 ];
 
 export function isValidDeliveryCategory(code?: string | null): code is DeliveryCategoryCode {
@@ -102,10 +113,12 @@ export function isValidDeliveryMode(code?: string | null): code is DeliveryModeC
   return Boolean(code && MODE_CODE_SET.has(code));
 }
 
-/** Reject unrelated generic job portal titles/categories while allowing every delivery/hub/dispatch role. */
-export function isDeliveryJobAllowed(categoryCode: string, title = ''): boolean {
+/** Reject standalone non-delivery roles (warehouse packers/sorters/loaders, inventory, office, sales, telecalling). */
+export function isDeliveryJobAllowed(categoryCode: string, title = '', description = ''): boolean {
+  if ((categoryCode ?? '').trim().toLowerCase() === 'warehouse') return false;
   if (!isValidDeliveryCategory(categoryCode)) return false;
-  return !NON_DELIVERY_PATTERNS.some((rx) => rx.test(title));
+  const combined = `${title} ${description}`.trim();
+  return !NON_DELIVERY_PATTERNS.some((rx) => rx.test(combined));
 }
 
 /** Safely maps legacy V1 categories ('Delivery', 'Pickup-Drop', 'Warehouse', 'Hub') without deleting old records. */

@@ -128,6 +128,26 @@ const LOCALITY_ALIASES: Record<string, string> = {
   'new delhi': 'Delhi NCR',
 };
 
+const NCR_REGION_QUERIES = new Set(['delhi', 'new delhi', 'delhi ncr', 'ncr']);
+const NCR_SUBHUB_PATTERNS: Record<string, RegExp> = {
+  gurugram: /\b(gurugram|gurgaon)\b/i,
+  gurgaon: /\b(gurugram|gurgaon)\b/i,
+  noida: /\bnoida\b/i,
+  faridabad: /\bfaridabad\b/i,
+  ghaziabad: /\bghaziabad\b/i,
+  dwarka: /\bdwarka\b/i,
+  janakpuri: /\bjanakpuri\b/i,
+  okhla: /\bokhla\b/i,
+  rohini: /\brohini\b/i,
+};
+
+export const ANON_LOCATION_STORAGE_KEY = 'fleetwala.anon_location.v2';
+
+export interface SavedLocationSelection {
+  city: string;
+  area?: string;
+}
+
 export function normalizeCityAlias(input?: string | null): string {
   const raw = (input ?? '').trim();
   if (!raw) return '';
@@ -156,18 +176,82 @@ export function getLocalitiesForCity(city?: string | null): string[] {
   return INDIA_LOCATIONS.find((c) => c.city === canonical)?.localities ?? [];
 }
 
-/** Matches city/locality queries transparently including aliases like Gurgaon/Gurugram or Bangalore/Bengaluru. */
-export function locationMatchesQuery(targetCity: string, targetArea: string, query: string): boolean {
+/** Matches city/locality/pincode queries strictly within the requested city/locality without bleeding across unrelated cities. */
+export function locationMatchesQuery(
+  targetCity: string,
+  targetArea: string,
+  query: string,
+  targetPincode?: string | null
+): boolean {
   const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const canonicalQueryCity = normalizeCityAlias(q).toLowerCase();
-  const normTargetCity = normalizeCityAlias(targetCity).toLowerCase();
+  if (!q || q === 'all') return true;
+
+  // Numeric Indian pincode search (exact 6-digit or >=3-digit prefix match strictly against real job pincode)
+  if (/^\d{3,6}$/.test(q)) {
+    const pin = (targetPincode ?? '').trim();
+    if (!pin) return false;
+    return q.length === 6 ? pin === q : pin.startsWith(q);
+  }
+
   const normArea = normalizeLocalityName(targetArea).toLowerCase();
+  const normTargetCity = normalizeCityAlias(targetCity).toLowerCase();
+  const rawTargetCity = targetCity.trim().toLowerCase();
+  const rawTargetArea = targetArea.trim().toLowerCase();
+
+  // Specific NCR sub-hubs (e.g. Gurugram / Gurgaon / Noida) match only matching sub-hub areas/cities, never unrelated Dwarka/Okhla jobs
+  const subHubRx = NCR_SUBHUB_PATTERNS[q];
+  if (subHubRx) {
+    return subHubRx.test(rawTargetCity) || subHubRx.test(normArea) || subHubRx.test(rawTargetArea);
+  }
+
+  // Region-level query ('delhi', 'new delhi', 'delhi ncr', 'ncr') matches any job inside Delhi NCR
+  if (NCR_REGION_QUERIES.has(q)) {
+    return normTargetCity === 'delhi ncr';
+  }
+
+  const canonicalQueryCity = normalizeCityAlias(q).toLowerCase();
+  if (INDIA_LOCATIONS.some((spec) => spec.city.toLowerCase() === canonicalQueryCity)) {
+    return normTargetCity === canonicalQueryCity || normArea.includes(q) || rawTargetArea.includes(q);
+  }
+
+  const normalizedQueryLocality = normalizeLocalityName(q).toLowerCase();
   return (
-    normTargetCity.includes(q) ||
-    normTargetCity === canonicalQueryCity ||
-    normArea.includes(q) ||
-    targetCity.toLowerCase().includes(q) ||
-    targetArea.toLowerCase().includes(q)
+    normArea.includes(normalizedQueryLocality) ||
+    rawTargetArea.includes(q) ||
+    rawTargetCity.includes(q)
   );
+}
+
+export function loadSavedAnonLocation(): SavedLocationSelection | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ANON_LOCATION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLocationSelection>;
+    if (!parsed || typeof parsed.city !== 'string' || !parsed.city.trim()) return null;
+    const city = parsed.city.trim();
+    if (city === 'All' || !ALL_CITIES.includes(normalizeCityAlias(city))) return null;
+    return {
+      city: normalizeCityAlias(city),
+      area: typeof parsed.area === 'string' && parsed.area.trim() ? parsed.area.trim() : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveAnonLocation(loc: SavedLocationSelection | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!loc || !loc.city.trim() || loc.city === 'All') {
+      window.localStorage.removeItem(ANON_LOCATION_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(
+      ANON_LOCATION_STORAGE_KEY,
+      JSON.stringify({ city: normalizeCityAlias(loc.city), area: loc.area?.trim() || undefined })
+    );
+  } catch {
+    // ignore storage errors
+  }
 }

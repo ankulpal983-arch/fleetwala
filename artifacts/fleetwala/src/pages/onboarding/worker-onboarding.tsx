@@ -53,9 +53,9 @@ export function WorkerOnboardingPage() {
   const [preferredLanguage, setPreferredLanguage] = useState<'en' | 'hi'>(lang);
   const [ageConfirmed, setAgeConfirmed] = useState(true);
 
-  // Step 2: Location & Radius
-  const [city, setCity] = useState('Delhi NCR');
-  const [area, setArea] = useState('Dwarka');
+  // Step 2: Location & Radius (require explicit selection, never fabricate defaults)
+  const [city, setCity] = useState('');
+  const [area, setArea] = useState('');
   const [customArea, setCustomArea] = useState('');
   const [pincode, setPincode] = useState('');
   const [preferredRadiusKm, setPreferredRadiusKm] = useState(15);

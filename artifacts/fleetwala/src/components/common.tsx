@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { hashNum, initials } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
 import type { AppStatus, JobStatus, TicketStatus, EmployerStatus } from '@/lib/types';
 import { liveMode } from '@/lib/supabase';
 
@@ -74,8 +75,24 @@ const LABELS: Record<string, string> = {
   no_show: 'No-show',
 };
 
+const HI_LABELS: Record<string, string> = {
+  applied: 'आवेदन किया',
+  viewed: 'समीक्षा में',
+  reviewing: 'समीक्षा में',
+  shortlisted: 'शॉर्टलिस्ट',
+  interview_scheduled: 'इंटरव्यू तय',
+  selected: 'चयनित',
+  hired: 'हायर्ड',
+  joined: 'जॉइन किया',
+  rejected: 'चयन नहीं हुआ',
+  withdrawn: 'वापस लिया',
+};
+
 export function StatusPill({ status, testId }: { status: JobStatus | AppStatus | TicketStatus | EmployerStatus | string; testId?: string }) {
-  const label = LABELS[status] ?? status.replace(/_/g, ' ');
+  const { lang } = useI18n();
+  const label = lang === 'hi' && HI_LABELS[status]
+    ? HI_LABELS[status]
+    : (LABELS[status] ?? status.replace(/_/g, ' '));
   return (
     <span data-testid={testId} className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize', TONES[status] ?? TONES.draft)}>
       <span className="h-1.5 w-1.5 rounded-full bg-current opacity-80" />

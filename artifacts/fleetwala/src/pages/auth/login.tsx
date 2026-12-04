@@ -12,6 +12,13 @@ import { signInWithEmail, signInWithOAuth, useSession, supabaseConfigured } from
 import { resolveUserRoleStatus } from '@/lib/repo';
 import heroImg from '@/assets/hero-street.webp';
 
+function getSafeNextPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  const next = new URLSearchParams(window.location.search).get('next');
+  if (!next || !next.startsWith('/') || next.startsWith('//')) return null;
+  return next;
+}
+
 export function LoginPage() {
   const [, navigate] = useLocation();
   const { session, user } = useSession();
@@ -24,13 +31,14 @@ export function LoginPage() {
   // If already signed in, resolve trusted backend role and redirect
   useEffect(() => {
     if (session && user) {
+      const nextPath = getSafeNextPath();
       resolveUserRoleStatus().then((status) => {
         if (status.role === 'admin') {
           navigate('/admin');
         } else if (status.role === 'employer') {
           navigate(status.onboarded ? '/employer' : '/onboarding/employer');
         } else {
-          navigate(status.onboarded ? '/' : '/onboarding/worker');
+          navigate(status.onboarded ? (nextPath ?? '/') : (nextPath ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}` : '/onboarding/worker'));
         }
       });
     }
@@ -49,6 +57,7 @@ export function LoginPage() {
         return;
       }
 
+      const nextPath = getSafeNextPath();
       // Resolve trusted database role
       const status = await resolveUserRoleStatus();
       if (status.role === 'admin') {
@@ -56,7 +65,7 @@ export function LoginPage() {
       } else if (status.role === 'employer') {
         navigate(status.onboarded ? '/employer' : '/onboarding/employer');
       } else {
-        navigate(status.onboarded ? '/' : '/onboarding/worker');
+        navigate(status.onboarded ? (nextPath ?? '/') : (nextPath ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}` : '/onboarding/worker'));
       }
     } catch {
       setErrorMsg('Network error. Please check your connection and try again.');

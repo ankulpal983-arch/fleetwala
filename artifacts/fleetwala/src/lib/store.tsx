@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { makeEmptyState } from './fixtures';
 import { uid } from './format';
 import { DAILY_LIMIT, canApplyToday, countToday, isLiveJob } from './rules';
+import { saveAnonLocation } from './locations';
 import { SESSION_RESET_EVENT } from './auth-context';
 import type {
   AppStatus, EmployerStatus, Job, JobStatus, PilotState, Prefs, TeamMember, Ticket, TicketStatus, WorkerProfile,
@@ -80,6 +81,7 @@ export function PilotProvider({ children }: { children: ReactNode }) {
       } catch {
         /* ignore storage error */
       }
+      saveAnonLocation(null);
       setState(makeEmptyState());
       setLoadError(false);
     };

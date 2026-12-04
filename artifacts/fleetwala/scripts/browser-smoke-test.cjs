@@ -4,8 +4,8 @@ const fs = require('fs');
 const path = require('path');
 
 const routesToTest = [
-  { url: 'http://localhost:3000/', name: 'homepage', expectedText: 'jobs open' },
-  { url: 'http://localhost:3000/welcome', name: 'welcome', expectedText: 'Local work' },
+  { url: 'http://localhost:3000/', name: 'homepage', expectedText: 'Select your city or area' },
+  { url: 'http://localhost:3000/welcome', name: 'welcome', expectedText: 'Find delivery jobs near you' },
   { url: 'http://localhost:3000/login', name: 'login', expectedText: 'Verified Logistics Identity Network' },
   { url: 'http://localhost:3000/signup', name: 'signup', expectedText: 'Create your FleetWala account' },
   { url: 'http://localhost:3000/verify-email', name: 'verify-email', expectedText: 'Check your email' },

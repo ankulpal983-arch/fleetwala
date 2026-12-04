@@ -6,7 +6,7 @@
 
 import { getSupabase, supabaseConfigured } from './supabase';
 import { istDay } from './rules';
-import { mapDeliveryCodeToLegacy, mapLegacyCategoryToV2, normalizeDeliveryMode } from './taxonomy';
+import { isDeliveryJobAllowed, mapDeliveryCodeToLegacy, mapLegacyCategoryToV2, normalizeDeliveryMode } from './taxonomy';
 import type {
   AppStatus, Application, AuditEntry, Candidate, Employer, Interview, Job, JobStatus,
   Notice, ScreeningAnswer, Thread, TicketStatus, WorkerProfile,
@@ -338,7 +338,7 @@ export async function saveLiveWorkerProfile(profile: Partial<WorkerProfile>): Pr
   try {
     const { error: rpcError } = await c.rpc('save_worker_profile', {
       p_full_name: fullName,
-      p_city: profile.city || 'Bengaluru',
+      p_city: profile.city || '',
       p_address_line: profile.area || '',
       p_experience_band: expBand,
       p_vehicle_type: vehType,
@@ -598,6 +598,14 @@ export async function createLiveJobDraft(job: JobInput, employerId: string): Pro
     return { ok: false, error: 'Job description must be at least 10 characters.' };
   }
 
+  const deliveryCat = job.delivery_category || mapLegacyCategoryToV2(job.category);
+  if (!isDeliveryJobAllowed(deliveryCat, title, description)) {
+    return {
+      ok: false,
+      error: 'Only genuine delivery, pickup, and transport driver jobs are permitted on FleetWala (warehouse packers, sorters, loaders, office, sales, and telecalling roles are excluded).',
+    };
+  }
+
   const minSalary = Number(job.min_salary);
   const maxSalary = Number(job.max_salary);
   if (minSalary && maxSalary && minSalary > maxSalary) {
@@ -608,13 +616,33 @@ export async function createLiveJobDraft(job: JobInput, employerId: string): Pro
     employer_id: employerId,
     created_by: user.id,
     title,
-    category: job.category,
+    category: mapDeliveryCodeToLegacy(deliveryCat),
+    delivery_category: deliveryCat,
+    employment_type: job.employment_type || 'full_time',
+    delivery_mode: normalizeDeliveryMode(job.delivery_mode ?? job.vehicle),
+    compensation_mode: job.compensation_mode || 'monthly',
     description,
     city: job.city,
     area: job.area,
+    state_name: job.state_name || null,
+    postal_code: job.pincode || null,
+    reporting_hub: job.reporting_hub || null,
     salary_min_inr: minSalary || 18000,
     salary_max_inr: maxSalary || 24000,
+    daily_pay_inr: job.daily_pay_inr ?? null,
+    per_order_pay_inr: job.per_order_pay_inr ?? null,
+    incentive_summary: job.incentive_summary || null,
+    deductions_note: job.deductions_note || null,
+    shift_timing: job.shift || 'Day 9–6',
+    fuel_allowance: Boolean(job.fuel_allowance),
+    ev_charging_allowance: Boolean(job.ev_charging_allowance),
+    company_vehicle_provided: Boolean(job.company_vehicle_provided),
     requires_driving_licence: Boolean(job.licence_required),
+    fresher_friendly: job.fresher_friendly ?? true,
+    openings_count: Number(job.openings) || 1,
+    interview_mode: job.interview_mode || 'hub_walkin',
+    interview_location: job.interview_location || null,
+    screening_questions: job.screening_questions ?? [],
     expires_at: job.expires_at || new Date(Date.now() + 21 * 86400000).toISOString(),
     state: 'draft',
   }).select('id').single();
@@ -644,6 +672,14 @@ export async function updateLiveJobDraft(jobId: string, job: JobInput): Promise<
     return { ok: false, error: 'Job description must be at least 10 characters.' };
   }
 
+  const deliveryCat = job.delivery_category || mapLegacyCategoryToV2(job.category);
+  if (!isDeliveryJobAllowed(deliveryCat, title, description)) {
+    return {
+      ok: false,
+      error: 'Only genuine delivery, pickup, and transport driver jobs are permitted on FleetWala (warehouse packers, sorters, loaders, office, sales, and telecalling roles are excluded).',
+    };
+  }
+
   const minSalary = Number(job.min_salary);
   const maxSalary = Number(job.max_salary);
   if (minSalary && maxSalary && minSalary > maxSalary) {
@@ -654,13 +690,33 @@ export async function updateLiveJobDraft(jobId: string, job: JobInput): Promise<
     .from('jobs')
     .update({
       title,
-      category: job.category,
+      category: mapDeliveryCodeToLegacy(deliveryCat),
+      delivery_category: deliveryCat,
+      employment_type: job.employment_type || 'full_time',
+      delivery_mode: normalizeDeliveryMode(job.delivery_mode ?? job.vehicle),
+      compensation_mode: job.compensation_mode || 'monthly',
       description,
       city: job.city,
       area: job.area,
+      state_name: job.state_name || null,
+      postal_code: job.pincode || null,
+      reporting_hub: job.reporting_hub || null,
       salary_min_inr: minSalary || 18000,
       salary_max_inr: maxSalary || 24000,
+      daily_pay_inr: job.daily_pay_inr ?? null,
+      per_order_pay_inr: job.per_order_pay_inr ?? null,
+      incentive_summary: job.incentive_summary || null,
+      deductions_note: job.deductions_note || null,
+      shift_timing: job.shift || 'Day 9–6',
+      fuel_allowance: Boolean(job.fuel_allowance),
+      ev_charging_allowance: Boolean(job.ev_charging_allowance),
+      company_vehicle_provided: Boolean(job.company_vehicle_provided),
       requires_driving_licence: Boolean(job.licence_required),
+      fresher_friendly: job.fresher_friendly ?? true,
+      openings_count: Number(job.openings) || 1,
+      interview_mode: job.interview_mode || 'hub_walkin',
+      interview_location: job.interview_location || null,
+      screening_questions: job.screening_questions ?? [],
       expires_at: job.expires_at || new Date(Date.now() + 21 * 86400000).toISOString(),
       updated_at: new Date().toISOString(),
     })

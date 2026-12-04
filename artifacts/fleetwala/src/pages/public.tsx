@@ -1,54 +1,150 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'wouter';
 import {
-  ArrowRight, EyeOff, Lock, Mail, MapPin, Phone, ShieldCheck, Settings2, Gauge, Building2,
-  Github, KeyRound, AlertCircle, CheckCircle2, Info, Search, Bike, Package, Clock,
-  UserRound, ChevronDown, Check, Briefcase,
+  ArrowRight, EyeOff, Lock, Mail, MapPin, Phone, ShieldCheck, Settings2, Building2,
+  Github, AlertCircle, CheckCircle2, Info, Search, Bike, Package, Clock,
+  UserRound, ChevronDown, Check, Briefcase, LocateFixed, Menu, X, LifeBuoy,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { LanguageSwitch, PilotChip, Wordmark } from '@/components/shell';
-import { Monogram } from '@/components/common';
 import { JobCard } from '@/components/job-card';
 import { DELIVERY_CATEGORIES, EMPLOYMENT_TYPES } from '@/lib/taxonomy';
-import { ALL_CITIES } from '@/lib/locations';
+import { ALL_CITIES, normalizeCityAlias, saveAnonLocation } from '@/lib/locations';
+import { findNearestSupportedCity, isValidCoordinate } from '@/lib/rules';
 import { getLiveJobs } from '@/lib/repo';
 import { useI18n } from '@/lib/i18n';
 import type { Job } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import {
-  gate, liveRequested, normalizeIndianPhone, sendEmailMagicLink, sendPhoneOtp, signOut,
+  gate, liveRequested, normalizeIndianPhone, sendPhoneOtp, signOut,
   supabaseConfigured, useSession, verifyPhoneOtp, signInWithEmail, signUpWithEmail,
   signInWithOAuth, resetPasswordForEmail, updateUserPassword,
 } from '@/lib/supabase';
 import heroImg from '@/assets/hero-street.webp';
 
 function PublicHeader() {
-  const { lang } = useI18n();
+  const { t } = useI18n();
+  const [menuOpen, setMenuOpen] = useState(false);
+
   return (
-    <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-        <div className="flex items-center gap-3">
+    <header className="sticky top-0 z-30 border-b bg-card/95 pt-[env(safe-area-inset-top)] backdrop-blur">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-4">
+        <div className="flex items-center gap-3 shrink-0">
           <Wordmark />
-          <div className="hidden sm:block"><PilotChip /></div>
+          <div className="hidden lg:block"><PilotChip /></div>
         </div>
-        <nav className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm">
-          <Link href="/" className="rounded-md px-2.5 py-1.5 font-medium text-foreground/80 hover:bg-muted" data-testid="link-find-jobs">
-            {lang === 'hi' ? 'डिलीवरी नौकरियां' : 'Find delivery jobs'}
+
+        {/* Desktop Single-Line Navigation */}
+        <nav className="hidden md:flex items-center gap-2 text-sm" aria-label="Primary navigation">
+          <Link
+            href="/"
+            className="inline-flex h-9 items-center rounded-md px-3 font-medium text-foreground/85 hover:bg-muted whitespace-nowrap"
+            data-testid="link-find-jobs"
+          >
+            {t('navFindJobs')}
           </Link>
-          <Link href="/signup?role=employer" className="hidden md:inline-flex rounded-md px-2.5 py-1.5 font-medium text-foreground/80 hover:bg-muted">
-            {lang === 'hi' ? 'नियोक्ताओं के लिए' : 'For employers'}
+          <Link
+            href="/signup?role=employer"
+            className="inline-flex h-9 items-center rounded-md px-3 font-medium text-foreground/85 hover:bg-muted whitespace-nowrap"
+          >
+            {t('forEmployers')}
           </Link>
-          <Link href="/help" className="hidden sm:inline-flex rounded-md px-2.5 py-1.5 font-medium text-foreground/80 hover:bg-muted">
-            {lang === 'hi' ? 'मदद' : 'Help'}
+          <Link
+            href="/help"
+            className="inline-flex h-9 items-center rounded-md px-3 font-medium text-foreground/85 hover:bg-muted whitespace-nowrap"
+          >
+            {t('navHelp')}
           </Link>
           <LanguageSwitch />
-          <Link href="/login" className="rounded-md bg-primary px-3 py-1.5 font-semibold text-primary-foreground hover:bg-primary/90" data-testid="link-signin">
-            {lang === 'hi' ? 'साइन इन' : 'Sign in'}
+          <Link
+            href="/login"
+            className="inline-flex h-9 items-center rounded-md bg-primary px-3.5 font-semibold text-primary-foreground hover:bg-primary/90 whitespace-nowrap"
+            data-testid="link-signin"
+          >
+            {t('signIn')}
           </Link>
         </nav>
+
+        {/* Compact Mobile Controls + Menu Drawer (No wrapping at 320px–414px) */}
+        <div className="flex items-center gap-1.5 md:hidden">
+          <LanguageSwitch />
+          <Link
+            href="/login"
+            className="inline-flex h-9 items-center rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 whitespace-nowrap"
+            data-testid="link-signin"
+          >
+            {t('signIn')}
+          </Link>
+          <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+            <SheetTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                aria-label={t('openMenu')}
+                data-testid="button-mobile-menu"
+              >
+                <Menu className="h-4 w-4" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="right" className="w-[270px] sm:w-[320px]">
+              <SheetHeader>
+                <SheetTitle className="text-left">FleetWala</SheetTitle>
+              </SheetHeader>
+              <nav className="mt-5 flex flex-col gap-2" aria-label="Mobile menu">
+                <Link
+                  href="/"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex h-11 items-center gap-2.5 rounded-lg border bg-card px-3 text-sm font-medium hover:bg-muted"
+                  data-testid="link-find-jobs-mobile"
+                >
+                  <Search className="h-4 w-4 text-primary" />
+                  <span>{t('navFindJobs')}</span>
+                </Link>
+                <Link
+                  href="/jobs"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex h-11 items-center gap-2.5 rounded-lg border bg-card px-3 text-sm font-medium hover:bg-muted"
+                >
+                  <MapPin className="h-4 w-4 text-primary" />
+                  <span>{t('browseAllOpenings')}</span>
+                </Link>
+                <Link
+                  href="/signup?role=employer"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex h-11 items-center gap-2.5 rounded-lg border bg-card px-3 text-sm font-medium hover:bg-muted"
+                >
+                  <Building2 className="h-4 w-4 text-primary" />
+                  <span>{t('forEmployers')}</span>
+                </Link>
+                <Link
+                  href="/help"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex h-11 items-center gap-2.5 rounded-lg border bg-card px-3 text-sm font-medium hover:bg-muted"
+                >
+                  <LifeBuoy className="h-4 w-4 text-primary" />
+                  <span>{t('navHelp')}</span>
+                </Link>
+                <Link
+                  href="/signup"
+                  onClick={() => setMenuOpen(false)}
+                  className="mt-2 flex h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"
+                >
+                  {t('register')}
+                </Link>
+              </nav>
+            </SheetContent>
+          </Sheet>
+        </div>
       </div>
     </header>
   );
@@ -59,36 +155,63 @@ const MAJOR_DELIVERY_CITIES = [
   'Kolkata', 'Ahmedabad', 'Jaipur', 'Lucknow', 'Surat', 'Chandigarh',
 ];
 
-const LANDING_FAQS = [
-  {
-    q: 'Does FleetWala charge any registration fee or commission from workers?',
-    a: 'Never. Applying, matching, interviewing, and getting hired on FleetWala is 100% free for workers. Any employer listing asking for upfront security deposits or registration fees is blocked and can be reported in one tap.',
-  },
-  {
-    q: 'Is my phone number visible to all employers?',
-    a: 'No. Your profile is hidden by default until you switch on discoverability, and your phone number is never shown in candidate previews. Communication happens inside FleetWala chat until you choose to proceed.',
-  },
-  {
-    q: 'Do I need to upload Aadhaar or PAN documents?',
-    a: 'No. FleetWala strictly forbids collecting Aadhaar numbers or personal ID card uploads from delivery workers. Employers only see your operational area, vehicle type, licence status (yes/no), and delivery experience.',
-  },
-  {
-    q: 'What types of jobs are allowed on FleetWala?',
-    a: 'FleetWala is built exclusively for delivery hiring across India: e-commerce, quick commerce, food delivery, grocery, pharmacy, hyperlocal courier, hub sorting, dark stores, warehousing, fleet vans, and B2B logistics.',
-  },
-  {
-    q: 'How are employers verified before their jobs go live?',
-    a: 'Employers register with their legal business name, hiring city, and contact details (with optional GSTIN). Verified employers receive a Verified badge after review, and job posts pass fee-claim and delivery-only checks.',
-  },
-];
+const LANDING_FAQS = {
+  en: [
+    {
+      q: 'Does FleetWala charge any registration fee or commission from workers?',
+      a: 'No. Searching, applying, and interviewing on FleetWala is free for workers. Genuine employers never ask for upfront security deposits or registration fees—if anyone asks for money, report the job immediately.',
+    },
+    {
+      q: 'Is my phone number publicly displayed on my profile?',
+      a: 'No. Your phone number is never shown publicly. You stay in control of your profile visibility and can message recruiters directly inside FleetWala after your application moves forward.',
+    },
+    {
+      q: 'Do I need to upload Aadhaar or PAN cards to apply?',
+      a: 'No. FleetWala does not ask delivery workers to upload Aadhaar or PAN cards. You only share basic work details like city, area, vehicle type, and whether you hold a driving licence.',
+    },
+    {
+      q: 'What types of jobs are available on FleetWala?',
+      a: 'FleetWala focuses exclusively on pickup and delivery roles: food delivery, grocery delivery, quick-commerce riders, e-commerce parcel riders, courier delivery, medicine delivery, bicycle and EV riders, and goods delivery drivers.',
+    },
+    {
+      q: 'How are employers checked on the platform?',
+      a: 'Employers register with their legal business name, hiring city, and contact details before submitting jobs for review. Organizations that pass verification display a Verified employer label.',
+    },
+  ],
+  hi: [
+    {
+      q: 'क्या FleetWala कामगारों से कोई रजिस्ट्रेशन फीस या कमीशन लेता है?',
+      a: 'नहीं। FleetWala पर जॉब खोजना, आवेदन करना और इंटरव्यू देना पूरी तरह मुफ्त है। असली नियोक्ता कभी सिक्योरिटी डिपॉजिट या जॉइनिंग फीस नहीं मांगते—यदि कोई पैसे मांगे तो तुरंत रिपोर्ट करें।',
+    },
+    {
+      q: 'क्या मेरा फ़ोन नंबर सभी नियोक्ताओं को दिखाई देता है?',
+      a: 'नहीं। आपका फ़ोन नंबर सार्वजनिक रूप से नहीं दिखाया जाता। आवेदन आगे बढ़ने पर आप सीधे FleetWala चैट में बात कर सकते हैं।',
+    },
+    {
+      q: 'क्या आवेदन करने के लिए आधार या पैन कार्ड अपलोड करना ज़रूरी है?',
+      a: 'नहीं। FleetWala पर आधार या पैन कार्ड अपलोड करने की ज़रूरत नहीं है। आपको बस अपना शहर, इलाका, गाड़ी का प्रकार और ड्राइविंग लाइसेंस की जानकारी देनी होती है।',
+    },
+    {
+      q: 'FleetWala पर किस तरह की जॉब्स मिलती हैं?',
+      a: 'FleetWala केवल डिलीवरी काम के लिए है: फूड डिलीवरी, ग्रॉसरी डिलीवरी, क्विक कॉमर्स राइडर, पार्सल और कूरियर डिलीवरी, दवा डिलीवरी, साइकिल व EV राइडर और माल डिलीवरी ड्राइवर।',
+    },
+    {
+      q: 'नियोक्ताओं की जांच कैसे होती है?',
+      a: 'नियोक्ता अपनी कंपनी का नाम, शहर और संपर्क विवरण देते हैं। सत्यापन पूरा करने वाले नियोक्ताओं के नाम के आगे “सत्यापित नियोक्ता” बैज दिखता है।',
+    },
+  ],
+};
 
 export function Welcome() {
   const [, navigate] = useLocation();
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const [city, setCity] = useState('');
   const [cat, setCat] = useState('');
   const [liveJobs, setLiveJobs] = useState<Job[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(true);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [gpsOpen, setGpsOpen] = useState(false);
+  const [gpsNote, setGpsNote] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -98,6 +221,9 @@ export function Welcome() {
       })
       .catch(() => {
         if (active) setLiveJobs([]);
+      })
+      .finally(() => {
+        if (active) setJobsLoading(false);
       });
     return () => { active = false; };
   }, []);
@@ -105,183 +231,270 @@ export function Welcome() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const qs = new URLSearchParams();
-    if (city.trim()) qs.set('city', city.trim());
+    const cleanCity = city.trim();
+    if (cleanCity) {
+      const canonical = normalizeCityAlias(cleanCity);
+      saveAnonLocation({ city: canonical || cleanCity });
+      qs.set('city', cleanCity);
+    }
     if (cat) qs.set('cat', cat);
     const suffix = qs.toString();
     navigate(suffix ? `/?${suffix}` : '/');
   };
 
+  const requestGps = () => {
+    setGpsOpen(false);
+    if (!('geolocation' in navigator)) {
+      setGpsNote(t('gpsUnavailable'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!isValidCoordinate(pos.coords.latitude, pos.coords.longitude)) {
+          setGpsNote(t('gpsUnverified'));
+          return;
+        }
+        const matched = findNearestSupportedCity(pos.coords.latitude, pos.coords.longitude, 50);
+        if (matched) {
+          setCity(matched.city);
+          saveAnonLocation({ city: matched.city });
+          setGpsNote(
+            lang === 'hi'
+              ? `आपके पास का शहर चुना गया: ${matched.city}`
+              : `Selected nearby city: ${matched.city}`
+          );
+        } else {
+          setGpsNote(t('gpsOutOfRange'));
+        }
+      },
+      () => setGpsNote(t('gpsDenied')),
+      { timeout: 10000, maximumAge: 60000 }
+    );
+  };
+
+  const faqs = LANDING_FAQS[lang];
+
   return (
     <div className="min-h-[100dvh] bg-background text-foreground">
       <PublicHeader />
 
-      {/* Hero Section */}
-      <section className="mx-auto grid max-w-6xl gap-8 px-4 pb-12 pt-8 lg:grid-cols-[1.15fr_0.85fr] lg:items-center lg:pt-12">
-        <div className="rise">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>{lang === 'hi' ? 'केवल डिलीवरी हायरिंग · भारत' : 'Delivery-Only Hiring Platform · India'}</span>
+      {/* Mobile-First Hero Header + Wide Responsive Search Bar */}
+      <section className="mx-auto max-w-6xl px-4 pb-6 pt-4 lg:pb-10 lg:pt-10">
+        <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
+          <div className="rise">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span>{t('deliveryHiringBadge')}</span>
+            </div>
+
+            <h1 className="mt-3 font-display text-3xl font-extrabold leading-[1.1] tracking-tight sm:text-4xl lg:text-5xl">
+              {t('heroHeadline')}
+            </h1>
+
+            <p className="mt-3 max-w-xl text-sm text-muted-foreground sm:text-base">
+              {t('heroSubtitle')}
+            </p>
+
+            {/* Quick Role Entry Links */}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <Link
+                href="/"
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 whitespace-nowrap"
+                data-testid="link-hero-find"
+              >
+                <UserRound className="h-4 w-4 shrink-0" />
+                {t('ctaWantJob')}
+                <ArrowRight className="h-4 w-4 shrink-0" />
+              </Link>
+              <Link
+                href="/signup?role=employer"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted whitespace-nowrap"
+                data-testid="link-hero-employer"
+              >
+                <Building2 className="h-4 w-4 shrink-0 text-primary" />
+                {t('ctaHireWorkers')}
+              </Link>
+            </div>
           </div>
 
-          <h1 className="mt-4 font-display text-4xl font-extrabold leading-[1.06] tracking-tight sm:text-5xl lg:text-6xl">
-            {lang === 'hi' ? (
-              <>अपने शहर में वेरिफाइड <span className="text-primary">डिलीवरी जॉब्स</span> पाएं।</>
-            ) : (
-              <>Find verified <span className="text-primary">delivery jobs</span> near your area.</>
-            )}
-          </h1>
+          {/* Desktop Hero Visual Only (hidden on mobile so jobs stay above the fold) */}
+          <div className="rise hidden lg:block" style={{ animationDelay: '80ms' }}>
+            <img
+              src={heroImg}
+              alt={lang === 'hi' ? 'भारतीय डिलीवरी राइडर' : 'Delivery partner in an Indian city'}
+              className="aspect-[16/10] w-full rounded-2xl border bg-card object-cover shadow-md"
+            />
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {[
+                { icon: ShieldCheck, title: t('trustTitle1'), sub: t('trustSub1') },
+                { icon: EyeOff, title: t('trustTitle2'), sub: t('trustSub2') },
+                { icon: MapPin, title: t('trustTitle3'), sub: t('trustSub3') },
+              ].map((item) => (
+                <div key={item.title} className="rounded-xl border bg-card p-2.5 shadow-xs">
+                  <item.icon className="h-4 w-4 text-primary" />
+                  <p className="mt-1 text-xs font-bold leading-snug">{item.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{item.sub}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
 
-          <p className="mt-4 max-w-xl text-base text-muted-foreground sm:text-lg">
-            Local work, built strictly for logistics &amp; last-mile delivery teams. Browse fixed-pay rider, dark-store, packer, and hub jobs with zero registration fees and protected contact details.
-          </p>
+        {/* Full-Width Search Bar (City ~42%, Category ~33%, Button remaining) — zero clipping at 1440px */}
+        <form onSubmit={handleSearch} className="mt-6 rounded-2xl border bg-card p-3.5 shadow-sm" data-testid="form-landing-search">
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+            <div className="relative md:col-span-5">
+              <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary" />
+              <Input
+                list="landing-cities"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder={t('enterCityPlaceholder')}
+                className="h-11 pl-9 pr-8 text-sm"
+                aria-label={t('enterCityPlaceholder')}
+                data-testid="input-landing-city"
+              />
+              {city && (
+                <button
+                  type="button"
+                  onClick={() => setCity('')}
+                  aria-label={t('clearLocation')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <datalist id="landing-cities">
+                {ALL_CITIES.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
 
-          {/* Instant City & Delivery Category Search Bar */}
-          <form onSubmit={handleSearch} className="mt-6 rounded-2xl border bg-card p-3 shadow-sm">
-            <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-              <div className="relative">
-                <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  list="landing-cities"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder={lang === 'hi' ? 'शहर चुनें (जैसे Delhi NCR)' : 'City (e.g. Delhi NCR, Mumbai)'}
-                  className="h-11 pl-9 text-sm"
-                  aria-label="Search by city"
-                />
-                <datalist id="landing-cities">
-                  {ALL_CITIES.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-              </div>
+            <div className="md:col-span-4">
               <select
                 value={cat}
                 onChange={(e) => setCat(e.target.value)}
-                aria-label="Delivery category"
-                className="h-11 rounded-md border border-input bg-background px-3 text-sm"
+                aria-label={t('allCategories')}
+                className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm"
+                data-testid="select-landing-category"
               >
-                <option value="">{lang === 'hi' ? 'सभी डिलीवरी भूमिकाएं' : 'All delivery categories'}</option>
+                <option value="">{t('allCategories')}</option>
                 {DELIVERY_CATEGORIES.map((item) => (
                   <option key={item.code} value={item.code}>
                     {lang === 'hi' ? item.labelHi : item.label}
                   </option>
                 ))}
               </select>
-              <Button type="submit" className="h-11 px-5 font-semibold" data-testid="button-landing-search">
-                <Search className="mr-1.5 h-4 w-4" />
-                {lang === 'hi' ? 'खोजें' : 'Find jobs'}
+            </div>
+
+            <div className="md:col-span-3">
+              <Button type="submit" className="h-11 w-full px-4 text-sm font-semibold whitespace-nowrap" data-testid="button-landing-search">
+                <Search className="mr-1.5 h-4 w-4 shrink-0" />
+                {t('ctaFindJobs')}
               </Button>
             </div>
-          </form>
+          </div>
 
-          {/* Dual Role Entry CTAs */}
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <Link
-              href="/signup?role=worker"
-              className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-xs hover:bg-primary/90"
-              data-testid="link-hero-find"
+          {/* Location shortcuts + GPS */}
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setGpsOpen(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-full border bg-background px-3 font-medium text-primary hover:bg-primary/5"
+              data-testid="button-landing-gps"
             >
-              <UserRound className="h-4 w-4" />
-              {lang === 'hi' ? 'मुझे डिलीवरी जॉब चाहिए' : 'I want a delivery job'}
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link
-              href="/signup?role=employer"
-              className="inline-flex h-11 items-center gap-2 rounded-lg border bg-card px-5 text-sm font-semibold text-foreground hover:bg-muted"
-              data-testid="link-hero-employer"
-            >
-              <Building2 className="h-4 w-4 text-primary" />
-              {lang === 'hi' ? 'मुझे डिलीवरी स्टाफ रखना है' : 'I want to hire delivery workers'}
-            </Link>
-          </div>
-        </div>
-
-        {/* Hero Visual */}
-        <div className="rise relative" style={{ animationDelay: '80ms' }}>
-          <img
-            src={heroImg}
-            alt="Delivery rider and warehouse associate in an Indian logistics hub"
-            className="aspect-[4/3] w-full rounded-2xl border bg-card object-cover shadow-md"
-          />
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {[
-              { icon: ShieldCheck, title: 'Zero Fees', sub: 'Free for workers' },
-              { icon: EyeOff, title: 'Phone Safe', sub: 'Never public' },
-              { icon: MapPin, title: '15 km Match', sub: 'Area-first jobs' },
-            ].map((item) => (
-              <div key={item.title} className="rounded-xl border bg-card p-3 shadow-xs">
-                <item.icon className="h-4 w-4 text-primary" />
-                <p className="mt-1.5 text-xs font-bold">{item.title}</p>
-                <p className="text-[11px] text-muted-foreground">{item.sub}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Live Approved Jobs Preview (Only Real DB Jobs) */}
-      <section className="border-y bg-card/60 py-12">
-        <div className="mx-auto max-w-6xl px-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-primary">Live verified openings</p>
-              <h2 className="mt-1 text-2xl font-bold tracking-tight">Recent approved delivery jobs</h2>
-            </div>
-            <Link href="/" className="inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline">
-              Browse all openings <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-
-          {liveJobs.length > 0 ? (
-            <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {liveJobs.map((job, idx) => (
-                <JobCard key={job.id} job={job} saved={false} onToggleSave={() => navigate(`/jobs/${job.id}`)} index={idx} />
+              <LocateFixed className="h-3.5 w-3.5 shrink-0" />
+              {t('useCurrentLocation')}
+            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {MAJOR_DELIVERY_CITIES.slice(0, 6).map((hubCity) => (
+                <button
+                  key={hubCity}
+                  type="button"
+                  onClick={() => {
+                    saveAnonLocation({ city: hubCity });
+                    navigate(`/?city=${encodeURIComponent(hubCity)}`);
+                  }}
+                  className="inline-flex h-8 items-center rounded-full border bg-muted/40 px-2.5 text-xs font-medium hover:border-primary/40 hover:bg-primary/5"
+                >
+                  {hubCity}
+                </button>
               ))}
             </div>
-          ) : (
-            <div className="mt-6 rounded-xl border bg-card p-6 text-center">
-              <p className="text-sm font-semibold">Verified delivery jobs update live in your city feed.</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Open the live job directory to filter by city, locality, vehicle requirement, and guaranteed monthly pay.
-              </p>
-              <Link
-                href="/"
-                className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground"
-              >
-                Open Delivery Job Feed <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-          )}
-        </div>
+          </div>
+          {gpsNote && <p className="mt-2 text-xs font-medium text-primary" role="status">{gpsNote}</p>}
+        </form>
       </section>
 
-      {/* 14 Controlled Delivery Categories */}
-      <section className="mx-auto max-w-6xl px-4 py-12">
-        <div className="max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary">Delivery-only taxonomy</p>
-          <h2 className="mt-1 text-2xl font-bold tracking-tight">Explore 14 specialized delivery roles</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Every listing on FleetWala belongs to verified logistics, fulfilment, or last-mile delivery operations.
-          </p>
+      {/* Compact Delivery Category Shortcuts */}
+      <section className="mx-auto max-w-6xl px-4 pb-6">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <h2 className="text-base font-bold sm:text-lg">{t('categoriesTitle')}</h2>
+          <Link href="/jobs" className="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+            {t('browseAllOpenings')} →
+          </Link>
         </div>
-        <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-          {DELIVERY_CATEGORIES.map((category) => (
+        <div className="flex gap-2 overflow-x-auto pb-1 md:grid md:grid-cols-4 md:overflow-visible">
+          {DELIVERY_CATEGORIES.slice(0, 8).map((category) => (
             <Link
               key={category.code}
               href={`/?cat=${encodeURIComponent(category.code)}`}
-              className="flex items-center gap-2.5 rounded-xl border bg-card p-3 text-sm font-medium transition-colors hover:border-primary/40 hover:bg-primary/5"
+              className="flex shrink-0 items-center gap-2 rounded-xl border bg-card px-3 py-2.5 text-xs font-medium transition-colors hover:border-primary/40 hover:bg-primary/5 sm:text-sm"
             >
               <Package className="h-4 w-4 shrink-0 text-primary" />
               <span className="truncate">{lang === 'hi' ? category.labelHi : category.label}</span>
             </Link>
           ))}
         </div>
+      </section>
 
-        {/* Employment Types + Top Cities */}
-        <div className="mt-10 grid gap-6 md:grid-cols-2">
+      {/* Recent Approved Delivery Jobs (Directly visible cleanly on mobile & desktop) */}
+      <section className="border-y bg-card/60 py-10">
+        <div className="mx-auto max-w-6xl px-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{t('recentDeliveryJobs')}</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground sm:text-sm">{t('freeBadge')}</p>
+            </div>
+            <Link href="/" className="inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline whitespace-nowrap">
+              {t('browseAllOpenings')} <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+
+          {jobsLoading ? (
+            <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2].map((idx) => (
+                <div key={idx} className="h-48 animate-pulse rounded-xl border bg-muted/40" />
+              ))}
+            </div>
+          ) : liveJobs.length > 0 ? (
+            <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {liveJobs.map((job, idx) => (
+                <JobCard key={job.id} job={job} saved={false} onToggleSave={() => navigate(`/login?next=${encodeURIComponent(`/jobs/${job.id}`)}`)} index={idx} />
+              ))}
+            </div>
+          ) : (
+            <div className="mt-5 rounded-xl border bg-card p-6 text-center">
+              <p className="text-sm font-semibold">{t('noApprovedJobsTitle')}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t('noApprovedJobsBody')}</p>
+              <Link
+                href="/"
+                className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground"
+              >
+                {t('browseAllOpenings')} <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Shifts & Cities */}
+      <section className="mx-auto max-w-6xl px-4 py-10">
+        <div className="grid gap-6 md:grid-cols-2">
           <div className="rounded-2xl border bg-card p-5">
             <h3 className="flex items-center gap-2 text-base font-bold">
-              <Clock className="h-4 w-4 text-primary" /> Shift &amp; Employment Types
+              <Clock className="h-4 w-4 text-primary" /> {t('employmentTypesTitle')}
             </h3>
             <div className="mt-3 flex flex-wrap gap-2">
               {EMPLOYMENT_TYPES.map((type) => (
@@ -298,13 +511,14 @@ export function Welcome() {
 
           <div className="rounded-2xl border bg-card p-5">
             <h3 className="flex items-center gap-2 text-base font-bold">
-              <MapPin className="h-4 w-4 text-primary" /> Browse by Delivery Hub City
+              <MapPin className="h-4 w-4 text-primary" /> {t('popularCitiesTitle')}
             </h3>
             <div className="mt-3 flex flex-wrap gap-2">
               {MAJOR_DELIVERY_CITIES.map((hubCity) => (
                 <Link
                   key={hubCity}
                   href={`/?city=${encodeURIComponent(hubCity)}`}
+                  onClick={() => saveAnonLocation({ city: hubCity })}
                   className="rounded-full border bg-background px-3 py-1 text-xs font-medium hover:border-primary/40 hover:text-primary"
                 >
                   {hubCity}
@@ -316,47 +530,35 @@ export function Welcome() {
       </section>
 
       {/* How It Works */}
-      <section className="border-y bg-card/60 py-12">
+      <section className="border-y bg-card/60 py-10">
         <div className="mx-auto max-w-6xl px-4">
-          <h2 className="text-center text-2xl font-bold tracking-tight">How FleetWala works</h2>
-          <div className="mt-8 grid gap-6 md:grid-cols-2">
+          <h2 className="text-center text-2xl font-bold tracking-tight">{t('howItWorksTitle')}</h2>
+          <div className="mt-6 grid gap-6 md:grid-cols-2">
             <div className="rounded-2xl border bg-card p-6">
               <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-                <Bike className="h-3.5 w-3.5" /> For Delivery Workers
+                <Bike className="h-3.5 w-3.5" /> {t('forWorkersTitle')}
               </div>
               <ol className="mt-4 space-y-3 text-sm">
-                <li className="flex gap-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">1</span>
-                  <span>Create a free profile with your city, area, vehicle type, and delivery preference — no Aadhaar needed.</span>
-                </li>
-                <li className="flex gap-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">2</span>
-                  <span>Filter jobs by fixed monthly vs per-order pay, company EV/bike availability, and shift timings.</span>
-                </li>
-                <li className="flex gap-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">3</span>
-                  <span>Apply in one tap, track your 7-stage status, confirm interviews, and chat directly with recruiters.</span>
-                </li>
+                {[t('workerStep1'), t('workerStep2'), t('workerStep3')].map((stepText, idx) => (
+                  <li key={idx} className="flex gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">{idx + 1}</span>
+                    <span>{stepText}</span>
+                  </li>
+                ))}
               </ol>
             </div>
 
             <div className="rounded-2xl border bg-card p-6">
               <div className="inline-flex items-center gap-2 rounded-full bg-signal/15 px-3 py-1 text-xs font-semibold text-signal">
-                <Briefcase className="h-3.5 w-3.5" /> For Logistics Employers
+                <Briefcase className="h-3.5 w-3.5" /> {t('forEmployersTitle')}
               </div>
               <ol className="mt-4 space-y-3 text-sm">
-                <li className="flex gap-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-signal text-xs font-bold text-white">1</span>
-                  <span>Register your fleet, DSP, warehouse, dark store, or courier hub and complete employer verification.</span>
-                </li>
-                <li className="flex gap-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-signal text-xs font-bold text-white">2</span>
-                  <span>Publish clear delivery jobs specifying fixed pay, per-order rates, DL requirements, and hub locality.</span>
-                </li>
-                <li className="flex gap-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-signal text-xs font-bold text-white">3</span>
-                  <span>Review rule-matched applicants, save notes, schedule interviews, and move hires through your pipeline.</span>
-                </li>
+                {[t('employerStep1'), t('employerStep2'), t('employerStep3')].map((stepText, idx) => (
+                  <li key={idx} className="flex gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-signal text-xs font-bold text-white">{idx + 1}</span>
+                    <span>{stepText}</span>
+                  </li>
+                ))}
               </ol>
             </div>
           </div>
@@ -364,43 +566,37 @@ export function Welcome() {
       </section>
 
       {/* Trust & Safety */}
-      <section className="mx-auto max-w-6xl px-4 py-12">
+      <section className="mx-auto max-w-6xl px-4 py-10">
         <div className="grid gap-4 rounded-2xl border bg-sidebar p-6 text-sidebar-foreground md:grid-cols-3 md:p-8">
           <div className="flex items-start gap-3">
             <ShieldCheck className="h-5 w-5 shrink-0 text-accent" />
             <div>
-              <h3 className="text-sm font-bold">Verified Employers &amp; Anti-Fee Guard</h3>
-              <p className="mt-1 text-xs text-sidebar-foreground/75">
-                Suspicious deposit claims are auto-flagged for moderation and reviewed under DPDP-aligned trust rules.
-              </p>
+              <h3 className="text-sm font-bold">{t('trustTitle1')}</h3>
+              <p className="mt-1 text-xs text-sidebar-foreground/75">{t('trustSub1')}</p>
             </div>
           </div>
           <div className="flex items-start gap-3">
             <Lock className="h-5 w-5 shrink-0 text-accent" />
             <div>
-              <h3 className="text-sm font-bold">Strict Privacy &amp; Consent</h3>
-              <p className="mt-1 text-xs text-sidebar-foreground/75">
-                Discoverability stays OFF by default. Candidates appear with anonymised IDs until they apply.
-              </p>
+              <h3 className="text-sm font-bold">{t('trustTitle2')}</h3>
+              <p className="mt-1 text-xs text-sidebar-foreground/75">{t('trustSub2')}</p>
             </div>
           </div>
           <div className="flex items-start gap-3">
             <Check className="h-5 w-5 shrink-0 text-accent" />
             <div>
-              <h3 className="text-sm font-bold">Guaranteed vs Variable Pay Clarity</h3>
-              <p className="mt-1 text-xs text-sidebar-foreground/75">
-                Every listing separates fixed monthly/daily salary from per-order variable payout and fuel support.
-              </p>
+              <h3 className="text-sm font-bold">{t('trustTitle3')}</h3>
+              <p className="mt-1 text-xs text-sidebar-foreground/75">{t('trustSub3')}</p>
             </div>
           </div>
         </div>
       </section>
 
       {/* FAQ Accordion */}
-      <section className="mx-auto max-w-3xl px-4 pb-14">
-        <h2 className="text-center text-2xl font-bold tracking-tight">Frequently asked questions</h2>
+      <section className="mx-auto max-w-3xl px-4 pb-12">
+        <h2 className="text-center text-2xl font-bold tracking-tight">{t('faqTitle')}</h2>
         <div className="mt-6 space-y-2.5">
-          {LANDING_FAQS.map((item, idx) => {
+          {faqs.map((item, idx) => {
             const isOpen = openFaq === idx;
             return (
               <div key={item.q} className="rounded-xl border bg-card">
@@ -427,16 +623,29 @@ export function Welcome() {
       {/* Footer */}
       <footer className="border-t bg-card">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-xs text-muted-foreground">
-          <span>FleetWala — India&apos;s delivery-only hiring marketplace. Verified employers and privacy-protected hiring.</span>
+          <span>{t('footerTagline')}</span>
           <div className="flex flex-wrap gap-4">
-            <Link href="/" className="hover:underline">Find jobs</Link>
-            <Link href="/help" className="hover:underline">Help Center</Link>
-            <Link href="/support" className="hover:underline">Grievance &amp; Support</Link>
-            <Link href="/terms" className="hover:underline">Terms</Link>
-            <Link href="/privacy" className="hover:underline">Privacy</Link>
+            <Link href="/" className="hover:underline">{t('navFindJobs')}</Link>
+            <Link href="/help" className="hover:underline">{t('navHelp')}</Link>
+            <Link href="/support" className="hover:underline">{t('supportWord')}</Link>
+            <Link href="/terms" className="hover:underline">{t('termsWord')}</Link>
+            <Link href="/privacy" className="hover:underline">{t('privacyWord')}</Link>
           </div>
         </div>
       </footer>
+
+      <AlertDialog open={gpsOpen} onOpenChange={setGpsOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('gpsModalTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('gpsModalDesc')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('gpsChooseManually')}</AlertDialogCancel>
+            <AlertDialogAction onClick={requestGps}>{t('gpsAllowOnce')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

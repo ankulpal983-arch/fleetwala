@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { Link, useLocation } from 'wouter';
+import { Link, useLocation, useSearch } from 'wouter';
 import {
   AlertTriangle, Bell, Bookmark, Building2, CalendarClock, ChevronDown, ChevronLeft, ChevronRight,
   ClipboardList, CreditCard, FileClock, Gavel, Home, Languages, LayoutDashboard, LifeBuoy,
-  ListChecks, LogIn, LogOut, MapPin, Menu, MessageSquare, Plus, Search, Settings, ShieldCheck,
+  ListChecks, LogIn, LogOut, MapPin, Menu, MessageSquare, Plus, Search, Settings,
   UserRound, Users, UsersRound, WifiOff, Briefcase,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/co
 import { useQuery } from '@tanstack/react-query';
 import { usePilot } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
+import { loadSavedAnonLocation } from '@/lib/locations';
 import { liveMode } from '@/lib/supabase';
 import { getLiveNotifications, getLiveWorkerProfile } from '@/lib/repo';
 import { useI18n } from '@/lib/i18n';
@@ -60,11 +61,11 @@ export function LanguageSwitch() {
     <button
       type="button"
       onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-      className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-xs font-semibold text-foreground hover:bg-muted"
+      className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border bg-card px-2.5 text-xs font-semibold text-foreground hover:bg-muted"
       aria-label="Switch language between English and Hindi"
       data-testid="button-language-switch"
     >
-      <Languages className="h-3.5 w-3.5 text-primary" />
+      <Languages className="h-3.5 w-3.5 shrink-0 text-primary" />
       <span>{lang === 'en' ? 'हिन्दी' : 'EN'}</span>
     </button>
   );
@@ -72,9 +73,10 @@ export function LanguageSwitch() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const [loc, navigate] = useLocation();
+  const search = useSearch();
   const { state, online } = usePilot();
   const { session, user, roleStatus, logout } = useAuth();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
   const [empMoreOpen, setEmpMoreOpen] = useState(false);
 
@@ -109,9 +111,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const NAV: Record<Workspace, NavItem[]> = {
     worker: [
       { href: '/', label: t('navHome'), icon: Home, short: t('navHome') },
-      { href: '/jobs', label: t('navFindJobs'), icon: Search, short: 'Jobs' },
-      { href: '/applications', label: t('navApplications'), icon: ClipboardList, short: 'Applied' },
-      { href: '/messages', label: t('navMessages'), icon: MessageSquare, short: 'Chat' },
+      { href: '/jobs', label: t('navFindJobs'), icon: Search, short: lang === 'hi' ? 'जॉब्स' : 'Jobs' },
+      { href: '/applications', label: t('navApplications'), icon: ClipboardList, short: lang === 'hi' ? 'आवेदन' : 'Applied' },
+      { href: '/messages', label: t('navMessages'), icon: MessageSquare, short: lang === 'hi' ? 'चैट' : 'Chat' },
       { href: '/profile', label: t('navProfile'), icon: UserRound, short: t('navProfile') },
       { href: '/saved', label: t('navSaved'), icon: Bookmark },
       { href: '/notifications', label: t('navNotifications'), icon: Bell },
@@ -142,43 +144,46 @@ export function Shell({ children }: { children: ReactNode }) {
   };
 
   const nav = NAV[ws];
-  const workerLocLabel = liveMode && liveProfile?.city
+  const urlCity = new URLSearchParams(search).get('city')?.trim() || '';
+  const anonSavedLoc = !session ? loadSavedAnonLocation() : null;
+  const authWorkerLoc = session && liveProfile?.city
     ? `${liveProfile.area ? `${liveProfile.area}, ` : ''}${liveProfile.city}`
-    : state.profile.city || 'India';
+    : '';
+  const workerLocLabel = urlCity || authWorkerLoc || (anonSavedLoc ? anonSavedLoc.city : '') || t('selectCityShort');
 
   return (
     <div className="min-h-[100dvh] bg-background">
       {/* Compact Sticky Top Bar */}
-      <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-2.5 px-3 md:px-4">
+      <header className="sticky top-0 z-40 border-b bg-card/95 pt-[env(safe-area-inset-top)] backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-2 px-3 md:px-4">
           <Wordmark />
 
           {ws === 'worker' && (
             <Link
-              href="/jobs"
-              className="hidden sm:inline-flex items-center gap-1 rounded-full border bg-muted/60 px-2.5 py-1 text-xs font-medium text-foreground/85 hover:bg-muted"
+              href={urlCity ? `/jobs?city=${encodeURIComponent(urlCity)}` : '/jobs'}
+              className="hidden sm:inline-flex h-8 min-w-0 max-w-[210px] items-center gap-1 rounded-full border bg-muted/60 px-2.5 text-xs font-medium text-foreground/85 hover:bg-muted"
               data-testid="chip-current-location"
             >
-              <MapPin className="h-3.5 w-3.5 text-primary" />
-              <span className="max-w-[160px] truncate">{workerLocLabel}</span>
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span className="truncate">{workerLocLabel}</span>
             </Link>
           )}
 
           {ws === 'employer' && session && (
             <Link
               href="/employer/jobs?new=1"
-              className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+              className="hidden sm:inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
               data-testid="button-header-post-job"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               {t('postJob')}
             </Link>
           )}
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             {!online && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive" data-testid="status-offline">
-                <WifiOff className="h-3.5 w-3.5" />Offline
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive" data-testid="status-offline">
+                <WifiOff className="h-3.5 w-3.5" /><span className="hidden sm:inline">Offline</span>
               </span>
             )}
 
@@ -187,8 +192,8 @@ export function Shell({ children }: { children: ReactNode }) {
             {session && (
               <Link
                 href={ws === 'employer' ? '/employer/notifications' : '/notifications'}
-                aria-label={`Notifications, ${unread} unread`}
-                className="relative flex h-9 w-9 items-center justify-center rounded-full hover:bg-muted"
+                aria-label={`${t('navNotifications')}, ${unread}`}
+                className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-muted"
                 data-testid="link-notifications"
               >
                 <Bell className="h-4.5 w-4.5" />
@@ -203,7 +208,7 @@ export function Shell({ children }: { children: ReactNode }) {
             {session ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="gap-1.5 text-xs font-semibold" data-testid="button-account-menu">
+                  <Button variant="outline" size="sm" className="h-9 shrink-0 gap-1.5 whitespace-nowrap text-xs font-semibold" data-testid="button-account-menu">
                     <UserRound className="h-4 w-4 text-primary" />
                     <span className="hidden md:inline max-w-[150px] truncate font-medium">{user?.email}</span>
                     <span className="inline-flex items-center rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
@@ -233,17 +238,34 @@ export function Shell({ children }: { children: ReactNode }) {
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <div className="flex items-center gap-1.5">
-                <Link href="/login" className="inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-semibold hover:bg-muted" data-testid="link-login">
-                  <LogIn className="h-3.5 w-3.5" />{t('signIn')}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Link href="/login" className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 text-xs font-semibold hover:bg-muted" data-testid="link-login">
+                  <LogIn className="h-3.5 w-3.5 shrink-0" /><span>{t('signIn')}</span>
                 </Link>
-                <Link href="/signup" className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90" data-testid="link-signup">
+                <Link href="/signup" className="hidden sm:inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90" data-testid="link-signup">
                   {t('register')}
                 </Link>
               </div>
             )}
           </div>
         </div>
+
+        {/* Prominent Mobile Location Bar for Workers (< 640px) */}
+        {ws === 'worker' && (
+          <div className="border-t bg-muted/30 px-3 py-1.5 sm:hidden">
+            <Link
+              href={urlCity ? `/jobs?city=${encodeURIComponent(urlCity)}` : '/jobs'}
+              className="flex items-center justify-between gap-2 text-xs font-medium text-foreground/90"
+              data-testid="chip-current-location-mobile"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
+                <span className="truncate">{workerLocLabel}</span>
+              </span>
+              <span className="shrink-0 font-semibold text-primary">{t('changeLocation')}</span>
+            </Link>
+          </div>
+        )}
       </header>
 
       <div className="mx-auto flex max-w-[1440px]">
@@ -315,10 +337,10 @@ export function Shell({ children }: { children: ReactNode }) {
                 </Button>
               )}
               <div className={cn('flex flex-wrap gap-x-3 gap-y-1 text-[11px]', dark ? 'text-sidebar-foreground/60' : 'text-muted-foreground')}>
-                <Link href="/terms" className="hover:underline">Terms</Link>
-                <Link href="/privacy" className="hover:underline">Privacy</Link>
-                <Link href="/support" className="hover:underline">Support</Link>
-                <Link href="/help" className="hover:underline">Help</Link>
+                <Link href="/terms" className="hover:underline">{t('termsWord')}</Link>
+                <Link href="/privacy" className="hover:underline">{t('privacyWord')}</Link>
+                <Link href="/support" className="hover:underline">{t('supportWord')}</Link>
+                <Link href="/help" className="hover:underline">{t('navHelp')}</Link>
               </div>
             </div>
           )}

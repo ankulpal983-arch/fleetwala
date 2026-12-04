@@ -278,16 +278,16 @@ const JOB_TEMPLATES = [
     description: 'Deliver prepaid & COD parcels cleanly across designated hub zones with timely daily route completion and digital POD.',
   },
   {
-    name: 'Quick-Commerce Dark Store Associate',
-    title: 'Dark Store Order Associate & Dispatch Runner',
-    delivery_category: 'last_mile_associate',
+    name: 'Quick-Commerce Grocery Rider',
+    title: 'Quick-Commerce Grocery Delivery Rider',
+    delivery_category: 'quick_commerce',
     employment_type: 'full_time',
-    delivery_mode: 'walking',
-    min_salary: '15000',
-    max_salary: '19000',
+    delivery_mode: 'bicycle',
+    min_salary: '16000',
+    max_salary: '22000',
     fuel_allowance: false,
     licence_required: false,
-    description: 'Pick, scan, pack, and dispatch grocery and quick-commerce customer crates inside the dark store hub cleanly.',
+    description: 'Pick up packed grocery orders from the neighborhood store and deliver within 3–4 km routes cleanly.',
   },
   {
     name: 'Company EV Fleet Rider',
@@ -423,7 +423,7 @@ function JobDialog({
   }, [open, job?.id]);
 
   const areas = useMemo(() => getLocalitiesForCity(city), [city]);
-  const deliveryAllowed = isDeliveryJobAllowed(catVal, titleVal);
+  const deliveryAllowed = isDeliveryJobAllowed(catVal, titleVal, descVal);
   const scamWarnings = useMemo(() => detectSuspiciousListingClaims(`${titleVal} ${descVal}`), [titleVal, descVal]);
 
   const applyTemplate = (tpl: (typeof JOB_TEMPLATES)[number]) => {
@@ -440,8 +440,12 @@ function JobDialog({
   };
 
   const save = async (v: JobForm, submit: boolean) => {
-    if (!isDeliveryJobAllowed(v.delivery_category, v.title)) {
-      toast({ title: 'Delivery-Only Policy', description: 'Only logistics & delivery roles are allowed on FleetWala.', variant: 'destructive' });
+    if (!isDeliveryJobAllowed(v.delivery_category, v.title, v.description)) {
+      toast({
+        title: 'Delivery-Only Policy',
+        description: 'Only pickup, transport, or delivery roles are allowed. Standalone warehouse packers, sorters, loaders, inventory, office, sales, and telecalling jobs cannot be published.',
+        variant: 'destructive',
+      });
       return;
     }
     const questions: ScreeningQuestion[] = [v.screening_question_1, v.screening_question_2]
@@ -572,8 +576,8 @@ function JobDialog({
         </div>
 
         {!deliveryAllowed && (
-          <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-            Non-delivery job titles or categories (e.g. telecaller, BPO, accountant, field sales) are blocked on FleetWala.
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive" data-testid="banner-non-delivery-blocked">
+            FleetWala allows genuine delivery, pickup, and transport driver roles only. Standalone warehouse packers, sorters, loaders, inventory, office, sales, and telecalling jobs are blocked.
           </div>
         )}
 

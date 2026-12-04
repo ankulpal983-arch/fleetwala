@@ -12,8 +12,13 @@
  * and are never masked behind a preference score. No AI claims; 100% transparent rule reasons.
  */
 
-import { getStateForCity, normalizeCityAlias, normalizeLocalityName } from './locations';
-import { mapLegacyCategoryToV2, normalizeDeliveryMode } from './taxonomy';
+import {
+  INDIA_CENTROIDS, getStateForCity, locationMatchesQuery, normalizeCityAlias, normalizeLocalityName,
+} from './locations';
+import {
+  comparableMonthlyEstimate, deliveryCategoryLabel, mapLegacyCategoryToV2, normalizeDeliveryMode,
+} from './taxonomy';
+import { haversineKm, isLiveJob, isValidCoordinate } from './rules';
 import type { Job, WorkerProfile } from './types';
 
 export const MATCH_WEIGHTS = {
@@ -146,4 +151,116 @@ export function evaluateJobMatch(worker: WorkerProfile, job: Job): MatchResult {
     ineligibilityReasons,
     reasons: reasons.slice(0, 4),
   };
+}
+
+export type JobSortOrder = 'match' | 'newest' | 'salary' | 'expiring';
+
+export interface JobSearchCriteria {
+  q?: string;
+  city?: string;
+  area?: string;
+  cats?: string[];
+  empType?: string;
+  deliveryMode?: string;
+  payMode?: string;
+  fresherOnly?: boolean;
+  companyVehicleOnly?: boolean;
+  fuelOnly?: boolean;
+  noLicence?: boolean;
+  verifiedOnly?: boolean;
+  sort?: JobSortOrder;
+  userCoords?: { lat: number; lng: number } | null;
+  radiusKm?: number;
+}
+
+export interface RankedJobEntry {
+  job: Job;
+  match: MatchResult | null;
+}
+
+/**
+ * Pure delivery job search pipeline:
+ * 1) Excludes closed/paused/expired/unapproved listings
+ * 2) Enforces strict city/locality/pincode/radius filtering BEFORE ranking & pagination
+ * 3) Ranks matching candidates only (never leaking unrelated cities into filtered results)
+ */
+export function filterAndRankDeliveryJobs(
+  jobs: Job[],
+  criteria: JobSearchCriteria,
+  authenticatedWorker?: WorkerProfile | null,
+  now: Date = new Date()
+): RankedJobEntry[] {
+  const needle = (criteria.q ?? '').trim().toLowerCase();
+  const cityFilter = (criteria.city ?? '').trim();
+  const areaFilter = (criteria.area ?? '').trim();
+  const cats = criteria.cats ?? [];
+  const empType = criteria.empType ?? 'any';
+  const deliveryMode = criteria.deliveryMode ?? 'any';
+  const payMode = criteria.payMode ?? 'any';
+  const validUserCoords =
+    criteria.userCoords && isValidCoordinate(criteria.userCoords.lat, criteria.userCoords.lng)
+      ? criteria.userCoords
+      : null;
+  const maxRadius = criteria.radiusKm ?? 15;
+
+  const filtered = jobs.filter((j) => {
+    if (!isLiveJob(j, now)) return false;
+
+    if (cityFilter && cityFilter !== 'All') {
+      if (!locationMatchesQuery(j.city, j.area, cityFilter, j.pincode)) return false;
+    }
+
+    if (areaFilter && areaFilter !== 'any') {
+      if (!locationMatchesQuery(j.city, j.area, areaFilter, j.pincode)) return false;
+    }
+
+    if (validUserCoords && (!cityFilter || cityFilter === 'All')) {
+      const center = INDIA_CENTROIDS[normalizeCityAlias(j.city)];
+      if (!center) return false;
+      if (haversineKm(validUserCoords, center) > maxRadius) return false;
+    }
+
+    if (cats.length > 0) {
+      const jobCatV2 = j.delivery_category ?? mapLegacyCategoryToV2(j.category);
+      if (!cats.includes(jobCatV2) && !cats.includes(j.category)) return false;
+    }
+
+    if (empType !== 'any' && (j.employment_type ?? 'full_time') !== empType) return false;
+    if (deliveryMode !== 'any' && normalizeDeliveryMode(j.delivery_mode ?? j.vehicle) !== deliveryMode) return false;
+    if (payMode !== 'any' && (j.compensation_mode ?? 'monthly') !== payMode) return false;
+    if (criteria.fresherOnly && !j.fresher_friendly && !String(j.experience).toLowerCase().includes('fresher')) return false;
+    if (criteria.companyVehicleOnly && !j.company_vehicle_provided) return false;
+    if (criteria.fuelOnly && !j.fuel_allowance && !j.ev_charging_allowance) return false;
+    if (criteria.noLicence && j.licence_required) return false;
+    if (criteria.verifiedOnly && j.employer_status !== 'verified') return false;
+
+    if (needle) {
+      const hay = `${j.title} ${j.company} ${j.city} ${j.area} ${j.pincode ?? ''} ${j.reporting_hub ?? ''} ${deliveryCategoryLabel(j.delivery_category ?? j.category, 'en')}`.toLowerCase();
+      const locMatch = locationMatchesQuery(j.city, j.area, needle, j.pincode);
+      if (!hay.includes(needle) && !locMatch) return false;
+    }
+
+    return true;
+  });
+
+  const entries: RankedJobEntry[] = filtered.map((job) => ({
+    job,
+    match: authenticatedWorker ? evaluateJobMatch(authenticatedWorker, job) : null,
+  }));
+
+  const sortOrder: JobSortOrder = criteria.sort ?? (authenticatedWorker ? 'match' : 'newest');
+  entries.sort((a, b) => {
+    if (sortOrder === 'match' && a.match && b.match) {
+      return Number(b.match.eligible) - Number(a.match.eligible) || b.match.score - a.match.score;
+    }
+    if (sortOrder === 'salary') {
+      return comparableMonthlyEstimate(b.job).monthlyValue - comparableMonthlyEstimate(a.job).monthlyValue;
+    }
+    if (sortOrder === 'expiring') {
+      return new Date(a.job.expires_at).getTime() - new Date(b.job.expires_at).getTime();
+    }
+    return new Date(b.job.created_at).getTime() - new Date(a.job.created_at).getTime();
+  });
+
+  return entries;
 }
