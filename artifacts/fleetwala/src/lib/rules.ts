@@ -165,3 +165,17 @@ export function normalizeIndianPincode(input: string): string | null {
   const digits = input.replace(/\D/g, '');
   return /^[1-9]\d{5}$/.test(digits) ? digits : null;
 }
+
+/**
+ * Restricts `?next=` redirects to same-origin relative paths so open-redirect
+ * payloads (external URLs, protocol-relative `//`, backslash `/\`, or CRLF)
+ * are rejected cleanly.
+ */
+export function sanitizeNextPath(next?: string | null): string | null {
+  if (!next || typeof next !== 'string') return null;
+  const trimmed = next.trim();
+  if (!trimmed.startsWith('/')) return null;
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+  if (trimmed.includes('://') || /[\r\n]/.test(trimmed)) return null;
+  return trimmed;
+}

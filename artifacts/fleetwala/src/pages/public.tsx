@@ -36,8 +36,8 @@ function PublicHeader() {
 
   return (
     <header className="sticky top-0 z-30 border-b bg-card/95 pt-[env(safe-area-inset-top)] backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-4">
-        <div className="flex items-center gap-3 shrink-0">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-4">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Wordmark />
           <div className="hidden lg:block"><PilotChip /></div>
         </div>
@@ -74,11 +74,11 @@ function PublicHeader() {
         </nav>
 
         {/* Compact Mobile Controls + Menu Drawer (No wrapping at 320px–414px) */}
-        <div className="flex items-center gap-1.5 md:hidden">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5 md:hidden">
           <LanguageSwitch />
           <Link
             href="/login"
-            className="inline-flex h-9 items-center rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 whitespace-nowrap"
+            className="inline-flex h-8 sm:h-9 items-center rounded-md bg-primary px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold text-primary-foreground hover:bg-primary/90 whitespace-nowrap"
             data-testid="link-signin"
           >
             {t('signIn')}
@@ -89,7 +89,7 @@ function PublicHeader() {
                 type="button"
                 variant="outline"
                 size="icon"
-                className="h-9 w-9 shrink-0"
+                className="h-8 w-8 sm:h-9 sm:w-9 shrink-0"
                 aria-label={t('openMenu')}
                 data-testid="button-mobile-menu"
               >

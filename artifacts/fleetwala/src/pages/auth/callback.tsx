@@ -5,6 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Wordmark, PilotChip } from '@/components/shell';
 import { getSupabase } from '@/lib/supabase';
 import { resolveUserRoleStatus } from '@/lib/repo';
+import { sanitizeNextPath } from '@/lib/rules';
+
+function getSafeNextFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  return sanitizeNextPath(new URLSearchParams(window.location.search).get('next'));
+}
 
 export function AuthCallbackPage() {
   const [, navigate] = useLocation();
@@ -58,26 +64,40 @@ export function AuthCallbackPage() {
                 navigate('/reset-password');
                 return;
               }
+              const nextPath = getSafeNextFromUrl();
               const status = await resolveUserRoleStatus();
               if (status.role === 'admin') {
                 navigate('/admin');
               } else if (status.role === 'employer') {
-                navigate(status.onboarded ? '/employer' : '/onboarding/employer');
+                navigate(status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer');
               } else {
-                navigate(status.onboarded ? '/' : '/onboarding/worker');
+                navigate(
+                  status.onboarded
+                    ? (nextPath ?? '/')
+                    : nextPath
+                      ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
+                      : '/onboarding/worker',
+                );
               }
             }
           });
           return;
         }
 
+        const nextPath = getSafeNextFromUrl();
         const status = await resolveUserRoleStatus();
         if (status.role === 'admin') {
           navigate('/admin');
         } else if (status.role === 'employer') {
-          navigate(status.onboarded ? '/employer' : '/onboarding/employer');
+          navigate(status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer');
         } else {
-          navigate(status.onboarded ? '/' : '/onboarding/worker');
+          navigate(
+            status.onboarded
+              ? (nextPath ?? '/')
+              : nextPath
+                ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
+                : '/onboarding/worker',
+          );
         }
       } catch (err: any) {
         setErrorMsg(err?.message || 'Authentication exchange failed.');

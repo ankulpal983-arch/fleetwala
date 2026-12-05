@@ -8,18 +8,27 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Wordmark, PilotChip, LanguageSwitch } from '@/components/shell';
-import { signInWithEmail, signInWithOAuth, useSession, supabaseConfigured } from '@/lib/supabase';
+import { MobileOtpForm } from '@/components/mobile-otp-form';
+import {
+  type AuthCapabilities,
+  fetchAuthCapabilities,
+  signInWithEmail,
+  signInWithOAuth,
+  useSession,
+  supabaseConfigured,
+} from '@/lib/supabase';
+import { sanitizeNextPath } from '@/lib/rules';
+import { useI18n } from '@/lib/i18n';
 import { resolveUserRoleStatus } from '@/lib/repo';
 import heroImg from '@/assets/hero-street.webp';
 
 function getSafeNextPath(): string | null {
   if (typeof window === 'undefined') return null;
-  const next = new URLSearchParams(window.location.search).get('next');
-  if (!next || !next.startsWith('/') || next.startsWith('//')) return null;
-  return next;
+  return sanitizeNextPath(new URLSearchParams(window.location.search).get('next'));
 }
 
 export function LoginPage() {
+  const { t } = useI18n();
   const [, navigate] = useLocation();
   const { session, user } = useSession();
   const [email, setEmail] = useState('');
@@ -27,20 +36,40 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [caps, setCaps] = useState<AuthCapabilities | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAuthCapabilities().then((res) => {
+      if (active) setCaps(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const redirectAfterSignIn = async () => {
+    const nextPath = getSafeNextPath();
+    const status = await resolveUserRoleStatus();
+    if (status.role === 'admin') {
+      navigate('/admin');
+    } else if (status.role === 'employer') {
+      navigate(status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer');
+    } else {
+      navigate(
+        status.onboarded
+          ? (nextPath ?? '/')
+          : nextPath
+            ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
+            : '/onboarding/worker',
+      );
+    }
+  };
 
   // If already signed in, resolve trusted backend role and redirect
   useEffect(() => {
     if (session && user) {
-      const nextPath = getSafeNextPath();
-      resolveUserRoleStatus().then((status) => {
-        if (status.role === 'admin') {
-          navigate('/admin');
-        } else if (status.role === 'employer') {
-          navigate(status.onboarded ? '/employer' : '/onboarding/employer');
-        } else {
-          navigate(status.onboarded ? (nextPath ?? '/') : (nextPath ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}` : '/onboarding/worker'));
-        }
-      });
+      void redirectAfterSignIn();
     }
   }, [session, user, navigate]);
 
@@ -57,16 +86,7 @@ export function LoginPage() {
         return;
       }
 
-      const nextPath = getSafeNextPath();
-      // Resolve trusted database role
-      const status = await resolveUserRoleStatus();
-      if (status.role === 'admin') {
-        navigate('/admin');
-      } else if (status.role === 'employer') {
-        navigate(status.onboarded ? '/employer' : '/onboarding/employer');
-      } else {
-        navigate(status.onboarded ? (nextPath ?? '/') : (nextPath ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}` : '/onboarding/worker'));
-      }
+      await redirectAfterSignIn();
     } catch {
       setErrorMsg('Network error. Please check your connection and try again.');
     } finally {
@@ -138,12 +158,14 @@ export function LoginPage() {
           {/* Right Column: Sign In Card */}
           <div className="w-full max-w-md mx-auto">
             <div className="rise rounded-2xl border bg-card p-6 md:p-8 shadow-md">
-              <div className="mb-6">
+              <div className="mb-5">
                 <h2 className="text-2xl font-bold tracking-tight text-foreground" data-testid="heading-login">
-                  Sign in
+                  {t('signIn')}
                 </h2>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Enter your credentials to access your FleetWala account.
+                  {caps?.phoneAuthEnabled
+                    ? t('continueWithMobile')
+                    : 'Enter your credentials to access your FleetWala account.'}
                 </p>
               </div>
 
@@ -153,6 +175,29 @@ export function LoginPage() {
                   <span>{errorMsg}</span>
                 </div>
               )}
+
+              {/* Primary Mobile OTP Sign-In (server-controlled) */}
+              {caps?.phoneAuthEnabled ? (
+                <div className="mb-4" data-testid="section-login-mobile-otp">
+                  <MobileOtpForm
+                    mode="signin"
+                    resendCooldownSeconds={caps.resendCooldownSeconds}
+                    disabled={busy}
+                    onError={setErrorMsg}
+                    onSuccess={redirectAfterSignIn}
+                  />
+                  <div className="relative my-4 text-center text-xs">
+                    <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
+                    <span className="relative bg-card px-2 text-muted-foreground uppercase tracking-wider text-[10px]">
+                      {t('orContinueWith')}
+                    </span>
+                  </div>
+                </div>
+              ) : caps && !caps.phoneAuthEnabled ? (
+                <p className="mb-3 rounded-lg border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground" data-testid="notice-mobile-otp-disabled">
+                  {t('mobileOtpUnavailable')}
+                </p>
+              ) : null}
 
               {/* OAuth Buttons */}
               <div className="grid grid-cols-2 gap-2 mb-4">

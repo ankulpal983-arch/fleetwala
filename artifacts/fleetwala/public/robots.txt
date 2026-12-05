@@ -15,3 +15,5 @@ Disallow: /applications
 Disallow: /interviews
 Disallow: /profile
 Disallow: /settings
+
+Sitemap: https://fleetwala.app/sitemap.xml

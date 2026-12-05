@@ -33,7 +33,8 @@ import { ago, istStamp } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { AppStatus, Application, Interview, Notice, Thread, WorkerProfile } from '@/lib/types';
-import { liveMode, useSession } from '@/lib/supabase';
+import { MobileOtpForm } from '@/components/mobile-otp-form';
+import { type AuthCapabilities, fetchAuthCapabilities, liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import {
   getLiveApplications, getLiveConversations, getLiveNotifications,
@@ -975,11 +976,24 @@ export function Profile() {
 export function SettingsPage() {
   const { state, actions } = usePilot();
   const { session, user, roleStatus, logout } = useAuth();
-  const { lang, setLang } = useI18n();
+  const { lang, setLang, t } = useI18n();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [discoverBusy, setDiscoverBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
+  const [caps, setCaps] = useState<AuthCapabilities | null>(null);
+  const [linkPhoneOpen, setLinkPhoneOpen] = useState(false);
+  const [linkPhoneError, setLinkPhoneError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAuthCapabilities().then((res) => {
+      if (active) setCaps(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const { data: liveWorkerProfile, isLoading: liveProfileLoading } = useQuery({
     queryKey: ['worker-profile', user?.id],
@@ -1058,12 +1072,61 @@ export function SettingsPage() {
               <UserRound className="h-5 w-5" />
             </div>
             <div>
-              <p className="font-bold text-sm">{user?.email}</p>
+              <p className="font-bold text-sm">{user?.email || user?.phone || 'Signed-in user'}</p>
               <p className="text-xs text-muted-foreground">
                 Verified Role: <span className="font-semibold text-foreground capitalize">{roleStatus.isAdmin ? 'Administrator' : roleStatus.isEmployer ? 'Employer' : 'Worker'}</span>
               </p>
+              {user?.phone && (
+                <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal" data-testid="badge-mobile-verified">
+                  <ShieldCheck className="h-3 w-3" /> {user.phone} · {t('mobileVerifiedBadge')}
+                </p>
+              )}
             </div>
           </div>
+          {caps?.phoneAuthEnabled && !user?.phone && (
+            <div className="mt-4 rounded-xl border bg-muted/30 p-3.5 space-y-3" data-testid="section-link-mobile">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-foreground">{t('linkMobileTitle')}</p>
+                  <p className="text-[11px] text-muted-foreground">{t('linkMobileDesc')}</p>
+                </div>
+                {!linkPhoneOpen && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setLinkPhoneError(null);
+                      setLinkPhoneOpen(true);
+                    }}
+                    className="text-xs"
+                    data-testid="button-open-link-mobile"
+                  >
+                    {t('linkMobileCta')}
+                  </Button>
+                )}
+              </div>
+              {linkPhoneOpen && (
+                <div className="space-y-2">
+                  {linkPhoneError && (
+                    <p className="rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive" role="alert">
+                      {linkPhoneError}
+                    </p>
+                  )}
+                  <MobileOtpForm
+                    mode="link"
+                    resendCooldownSeconds={caps.resendCooldownSeconds}
+                    onError={setLinkPhoneError}
+                    onSuccess={() => {
+                      setLinkPhoneOpen(false);
+                      setLinkPhoneError(null);
+                      toast({ title: t('mobileVerifiedBadge'), description: 'Your mobile number is now verified and linked to your account.' });
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           <div className="mt-4 pt-4 border-t flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">Signed in to FleetWala secure session.</p>
             <Button

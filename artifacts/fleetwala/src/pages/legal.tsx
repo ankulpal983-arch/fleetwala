@@ -45,7 +45,7 @@ function LegalFooter() {
       <div className="mx-auto max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-4">
         <div>
           <p className="font-semibold text-foreground">FleetWala — India Logistics Marketplace</p>
-          <p className="mt-1">Connecting verified delivery riders, warehouse associates, and logistics employers.</p>
+          <p className="mt-1">Connecting verified delivery riders, drivers, and logistics employers.</p>
         </div>
         <div className="flex flex-wrap gap-4">
           <Link href="/terms" className="hover:underline">Terms of Service</Link>
@@ -77,7 +77,7 @@ export function PrivacyPage() {
           <section>
             <h2 className="text-lg font-bold text-foreground">1. Introduction & Scope</h2>
             <p className="mt-2">
-              FleetWala (&quot;we&quot;, &quot;our&quot;, or &quot;us&quot;) operates a logistics hiring marketplace in India, connecting delivery partners, riders, warehouse associates, and hub personnel with verified logistics employers. We are committed to safeguarding personal data in accordance with the Information Technology Act, 2000, the Information Technology (Reasonable Security Practices and Procedures and Sensitive Personal Data or Information) Rules, 2011, and the Digital Personal Data Protection Act, 2023 (DPDP Act).
+              FleetWala (&quot;we&quot;, &quot;our&quot;, or &quot;us&quot;) operates a delivery-focused hiring marketplace in India, connecting delivery partners, two-wheeler riders, EV riders, and transport drivers with verified logistics employers. We are committed to safeguarding personal data in accordance with the Information Technology Act, 2000, the Information Technology (Reasonable Security Practices and Procedures and Sensitive Personal Data or Information) Rules, 2011, and the Digital Personal Data Protection Act, 2023 (DPDP Act).
             </p>
             <p className="mt-2 font-mono text-xs bg-muted p-2 rounded">
               Operating Entity: [OWNER ACTION REQUIRED: Registered Legal Entity Name, CIN/LLPIN, Registered Office Address, Karnataka, India]
@@ -283,7 +283,7 @@ export function SupportPage() {
       <main className="flex-1 mx-auto max-w-3xl px-4 py-10 w-full">
         <h1 className="text-3xl font-extrabold tracking-tight md:text-4xl">Help, Grievance & Support</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Dedicated assistance for delivery workers, warehouse staff, and fleet employers.
+          Dedicated assistance for delivery riders, commercial drivers, and fleet employers.
         </p>
 
         <div className="mt-8 grid gap-6 sm:grid-cols-2">

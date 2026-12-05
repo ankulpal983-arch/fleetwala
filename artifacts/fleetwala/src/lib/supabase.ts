@@ -114,6 +114,47 @@ export function formatAuthError(error: { code?: string; message: string; status?
     return 'This sign-in provider is not yet enabled in your Supabase project. Please use email registration or configure credentials in the Supabase dashboard.';
   }
 
+  // SMS OTP rate limit / cooldown
+  if (
+    code === 'over_sms_send_rate_limit' ||
+    lowerMsg.includes('sms rate limit') ||
+    (lowerMsg.includes('security purposes') && lowerMsg.includes('seconds'))
+  ) {
+    return 'Too many OTP requests. Please wait 30 seconds before requesting another code.';
+  }
+
+  // SMS provider disabled or send failure
+  if (
+    code === 'sms_send_failed' ||
+    code === 'otp_disabled' ||
+    code === 'phone_provider_disabled' ||
+    lowerMsg.includes('sms_send_failed') ||
+    lowerMsg.includes('phone logins are disabled')
+  ) {
+    return 'Mobile OTP service is temporarily unavailable. Please use Google or Email sign-in.';
+  }
+
+  // Expired or invalid OTP
+  if (
+    code === 'otp_expired' ||
+    lowerMsg.includes('token has expired') ||
+    lowerMsg.includes('otp has expired')
+  ) {
+    return 'This OTP has expired. Please request a new 6-digit code.';
+  }
+
+  if (
+    lowerMsg.includes('invalid otp') ||
+    lowerMsg.includes('token is invalid') ||
+    (lowerMsg.includes('token') && lowerMsg.includes('invalid'))
+  ) {
+    return 'Invalid 6-digit OTP. Please check the code and try again.';
+  }
+
+  if (code === 'phone_exists' || lowerMsg.includes('phone number already')) {
+    return 'This mobile number is already linked to another FleetWala account.';
+  }
+
   // User already exists
   if (
     lowerMsg.includes('user already registered') ||
@@ -238,17 +279,77 @@ export async function signInWithOAuth(provider: 'google' | 'github', targetRole:
   return { ok: true };
 }
 
+export type AuthCapabilities = {
+  phoneAuthEnabled: boolean;
+  mode: 'msg91_hook' | 'local_test' | 'disabled';
+  otpLength: number;
+  resendCooldownSeconds: number;
+};
+
+const DEFAULT_DISABLED_CAPABILITIES: AuthCapabilities = {
+  phoneAuthEnabled: false,
+  mode: 'disabled',
+  otpLength: 6,
+  resendCooldownSeconds: 30,
+};
+
+function resolveApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('fleetwala.app')) {
+    return 'https://api.fleetwala.app';
+  }
+  return '';
+}
+
+export async function fetchAuthCapabilities(): Promise<AuthCapabilities> {
+  try {
+    const base = resolveApiBaseUrl();
+    const res = await fetch(`${base}/api/auth/capabilities`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return DEFAULT_DISABLED_CAPABILITIES;
+    const data = (await res.json()) as Partial<AuthCapabilities>;
+    return {
+      phoneAuthEnabled: Boolean(data.phoneAuthEnabled),
+      mode:
+        data.mode === 'msg91_hook' || data.mode === 'local_test'
+          ? data.mode
+          : 'disabled',
+      otpLength: typeof data.otpLength === 'number' && data.otpLength > 0 ? data.otpLength : 6,
+      resendCooldownSeconds:
+        typeof data.resendCooldownSeconds === 'number' && data.resendCooldownSeconds > 0
+          ? data.resendCooldownSeconds
+          : 30,
+    };
+  } catch {
+    return DEFAULT_DISABLED_CAPABILITIES;
+  }
+}
+
 /**
- * Mobile Phone OTP (MSG91 / SMS gateway integration)
- * NOTE: Deferred for Pre-Production as per owner confirmed decisions.
- * Preserved for future SMS provider hook integration.
+ * Mobile Phone OTP via Supabase Auth (`send_sms` Hook -> MSG91 Flow API in production,
+ * or local Supabase `test_otp` in isolated development).
  */
-export async function sendPhoneOtp(phone: string): Promise<AuthResult> {
+export async function sendPhoneOtp(
+  phone: string,
+  role?: 'worker' | 'employer',
+): Promise<AuthResult> {
   const c = getSupabase();
   if (!c) return notConfigured;
   const e164 = normalizeIndianPhone(phone);
-  if (!e164) return { ok: false, error: 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.' };
-  const { error } = await c.auth.signInWithOtp({ phone: e164 });
+  if (!e164) {
+    return { ok: false, error: 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.' };
+  }
+  const { error } = await c.auth.signInWithOtp({
+    phone: e164,
+    options: {
+      channel: 'sms',
+      shouldCreateUser: true,
+      data: role ? { role } : undefined,
+    },
+  });
   return error ? { ok: false, error: formatAuthError(error) } : { ok: true };
 }
 
@@ -257,9 +358,50 @@ export async function verifyPhoneOtp(phone: string, token: string): Promise<Auth
   if (!c) return notConfigured;
   const e164 = normalizeIndianPhone(phone);
   if (!e164) return { ok: false, error: 'Phone number is invalid.' };
-  if (!/^\d{6}$/.test(token)) return { ok: false, error: 'Enter the 6-digit code sent by SMS.' };
-  const { error } = await c.auth.verifyOtp({ phone: e164, token, type: 'sms' });
+  const cleanToken = token.replace(/\D/g, '');
+  if (!/^\d{6}$/.test(cleanToken)) {
+    return { ok: false, error: 'Enter the 6-digit code sent by SMS.' };
+  }
+  const { data, error } = await c.auth.verifyOtp({
+    phone: e164,
+    token: cleanToken,
+    type: 'sms',
+  });
+  if (error) return { ok: false, error: formatAuthError(error) };
+  return { ok: true, user: data.user ?? undefined, session: data.session ?? undefined };
+}
+
+/**
+ * Link and verify an Indian mobile number on an already signed-in account
+ * (e.g. a user who signed in with Google or Email first).
+ */
+export async function requestPhoneLinkOtp(phone: string): Promise<AuthResult> {
+  const c = getSupabase();
+  if (!c) return notConfigured;
+  const e164 = normalizeIndianPhone(phone);
+  if (!e164) {
+    return { ok: false, error: 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.' };
+  }
+  const { error } = await c.auth.updateUser({ phone: e164 });
   return error ? { ok: false, error: formatAuthError(error) } : { ok: true };
+}
+
+export async function verifyPhoneLinkOtp(phone: string, token: string): Promise<AuthResult> {
+  const c = getSupabase();
+  if (!c) return notConfigured;
+  const e164 = normalizeIndianPhone(phone);
+  if (!e164) return { ok: false, error: 'Phone number is invalid.' };
+  const cleanToken = token.replace(/\D/g, '');
+  if (!/^\d{6}$/.test(cleanToken)) {
+    return { ok: false, error: 'Enter the 6-digit code sent by SMS.' };
+  }
+  const { data, error } = await c.auth.verifyOtp({
+    phone: e164,
+    token: cleanToken,
+    type: 'phone_change',
+  });
+  if (error) return { ok: false, error: formatAuthError(error) };
+  return { ok: true, user: data.user ?? undefined, session: data.session ?? undefined };
 }
 
 /** Email Magic Link fallback */

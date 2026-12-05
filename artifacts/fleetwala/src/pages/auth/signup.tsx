@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
   AlertCircle, CheckCircle2, Eye, EyeOff, Github, Lock, Mail,
@@ -8,12 +8,23 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Wordmark, PilotChip, LanguageSwitch } from '@/components/shell';
+import { MobileOtpForm } from '@/components/mobile-otp-form';
 import { cn } from '@/lib/utils';
-import { signUpWithEmail, signInWithOAuth, supabaseConfigured } from '@/lib/supabase';
+import {
+  type AuthCapabilities,
+  fetchAuthCapabilities,
+  signUpWithEmail,
+  signInWithOAuth,
+  supabaseConfigured,
+} from '@/lib/supabase';
+import { sanitizeNextPath } from '@/lib/rules';
+import { useI18n } from '@/lib/i18n';
+import { resolveUserRoleStatus } from '@/lib/repo';
 
 type AccountType = 'worker' | 'employer';
 
 export function SignupPage() {
+  const { t } = useI18n();
   const [, navigate] = useLocation();
   const initialRole: AccountType =
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('role') === 'employer'
@@ -28,6 +39,37 @@ export function SignupPage() {
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [caps, setCaps] = useState<AuthCapabilities | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAuthCapabilities().then((res) => {
+      if (active) setCaps(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const nextPath =
+    typeof window !== 'undefined'
+      ? sanitizeNextPath(new URLSearchParams(window.location.search).get('next'))
+      : null;
+
+  const handleMobileSignupSuccess = async () => {
+    const status = await resolveUserRoleStatus();
+    if (status.role === 'employer' || role === 'employer') {
+      navigate(status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer');
+    } else {
+      navigate(
+        status.onboarded
+          ? (nextPath ?? '/')
+          : nextPath
+            ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
+            : '/onboarding/worker',
+      );
+    }
+  };
 
   // Password validation rules
   const hasMinLength = password.length >= 8;
@@ -144,7 +186,7 @@ export function SignupPage() {
                 </div>
                 <h3 className="font-bold text-sm text-foreground">I want a delivery job.</h3>
                 <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                  Rider, Picker, Packer, Dark Store &amp; Hub Staff. 100% Free. Phone stays hidden.
+                  {t('workerRoleDesc')}
                 </p>
               </button>
 
@@ -167,7 +209,7 @@ export function SignupPage() {
                 </div>
                 <h3 className="font-bold text-sm text-foreground">I want to hire delivery workers.</h3>
                 <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                  Logistics Fleet, DSP, E-Commerce, Cloud Kitchen or Agency. Post delivery jobs cleanly.
+                  {t('employerRoleDesc')}
                 </p>
               </button>
             </div>
@@ -185,6 +227,26 @@ export function SignupPage() {
                 )}
               </div>
             )}
+
+            {/* Primary Mobile OTP Sign-Up (server-controlled) */}
+            {caps?.phoneAuthEnabled ? (
+              <div className="mb-4" data-testid="section-signup-mobile-otp">
+                <MobileOtpForm
+                  mode="signup"
+                  role={role}
+                  resendCooldownSeconds={caps.resendCooldownSeconds}
+                  disabled={busy}
+                  onError={setErrorMsg}
+                  onSuccess={handleMobileSignupSuccess}
+                />
+                <div className="relative my-4 text-center text-xs">
+                  <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
+                  <span className="relative bg-card px-2 text-muted-foreground uppercase tracking-wider text-[10px]">
+                    {t('orContinueWith')}
+                  </span>
+                </div>
+              </div>
+            ) : null}
 
             {/* OAuth Quick Sign Up */}
             <div className="grid grid-cols-2 gap-2 mb-4">

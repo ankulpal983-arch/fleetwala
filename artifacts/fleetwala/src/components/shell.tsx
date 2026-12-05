@@ -121,10 +121,10 @@ export function Shell({ children }: { children: ReactNode }) {
       { href: '/help', label: t('navHelp'), icon: LifeBuoy },
     ],
     employer: [
-      { href: '/employer', label: t('empOverview'), icon: LayoutDashboard },
-      { href: '/employer/jobs', label: t('empJobs'), icon: Briefcase, short: 'Jobs' },
-      { href: '/employer/applicants', label: t('empApplicants'), icon: ListChecks },
-      { href: '/employer/messages', label: t('empMessages'), icon: MessageSquare },
+      { href: '/employer', label: t('empOverview'), icon: LayoutDashboard, short: lang === 'hi' ? 'होम' : 'Home' },
+      { href: '/employer/jobs', label: t('empJobs'), icon: Briefcase, short: lang === 'hi' ? 'जॉब्स' : 'Jobs' },
+      { href: '/employer/applicants', label: t('empApplicants'), icon: ListChecks, short: lang === 'hi' ? 'आवेदक' : 'Applicants' },
+      { href: '/employer/messages', label: t('empMessages'), icon: MessageSquare, short: lang === 'hi' ? 'चैट' : 'Chat' },
       { href: '/employer/candidates', label: t('empCandidates'), icon: UsersRound },
       { href: '/employer/interviews', label: t('empInterviews'), icon: CalendarClock },
       { href: '/employer/notifications', label: t('navNotifications'), icon: Bell },
@@ -170,14 +170,15 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
 
           {ws === 'employer' && session && (
-            <Link
-              href="/employer/jobs?new=1"
-              className="hidden sm:inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
-              data-testid="button-header-post-job"
+            <span
+              className="hidden sm:inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-full border bg-muted/60 px-2.5 text-xs font-medium text-foreground/85"
+              data-testid="badge-employer-context"
             >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              {t('postJob')}
-            </Link>
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span className="truncate">
+                {roleStatus.employerOrg?.legal_name || (lang === 'hi' ? 'एम्प्लॉयर पोर्टल' : 'Employer Portal')}
+              </span>
+            </span>
           )}
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -208,10 +209,10 @@ export function Shell({ children }: { children: ReactNode }) {
             {session ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-9 shrink-0 gap-1.5 whitespace-nowrap text-xs font-semibold" data-testid="button-account-menu">
+                  <Button variant="outline" size="sm" className="h-8 sm:h-9 shrink-0 gap-1 sm:gap-1.5 px-2 sm:px-3 whitespace-nowrap text-xs font-semibold" data-testid="button-account-menu">
                     <UserRound className="h-4 w-4 text-primary" />
-                    <span className="hidden md:inline max-w-[150px] truncate font-medium">{user?.email}</span>
-                    <span className="inline-flex items-center rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
+                    <span className="hidden md:inline max-w-[150px] truncate font-medium">{user?.email || user?.phone || 'Account'}</span>
+                    <span className="hidden sm:inline-flex items-center rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
                       {roleStatus.isAdmin ? 'Admin' : roleStatus.isEmployer ? 'Employer' : 'Worker'}
                     </span>
                     <ChevronDown className="h-3.5 w-3.5 opacity-60" />
@@ -219,7 +220,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64" data-testid="menu-account-dropdown">
                   <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                    <strong className="text-foreground">{user?.email}</strong><br />
+                    <strong className="text-foreground">{user?.email || user?.phone || 'Account'}</strong><br />
                     <span className="text-[11px] text-muted-foreground">
                       {roleStatus.isAdmin ? 'Platform Administrator' : roleStatus.isEmployer ? 'Employer Organization' : 'Delivery Partner'}
                     </span>

@@ -55,7 +55,7 @@ export function JobCard({
 
   return (
     <article
-      className="rise group flex flex-col justify-between rounded-xl border bg-card p-4 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-primary/40 hover:shadow-md"
+      className="rise group flex min-w-0 max-w-full flex-col justify-between overflow-hidden rounded-xl border bg-card p-4 shadow-xs transition-[box-shadow,border-color] duration-200 hover:border-primary/40 hover:shadow-md"
       style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
       data-testid={`card-job-${job.id}`}
     >
