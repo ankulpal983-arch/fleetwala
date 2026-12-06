@@ -51,6 +51,12 @@ function positiveIntEnv(raw: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function optionalPositiveIntEnv(raw: string | undefined): number | null {
+  if (!raw || raw.trim().length === 0) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 /**
  * Resolves server-side phone auth capabilities without exposing secrets,
  * allowed test phone numbers, or credit counters.
@@ -317,6 +323,7 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
     const maxPerPhoneDay = positiveIntEnv(env.MAX_SMS_PER_PHONE_PER_DAY, DEFAULT_MAX_PER_PHONE_DAY);
     const maxDailyGlobal = positiveIntEnv(env.MAX_SMS_PER_DAY, DEFAULT_MAX_DAILY_GLOBAL);
     const liveTestMaxTotal = positiveIntEnv(env.LIVE_SMS_TEST_MAX_TOTAL, DEFAULT_LIVE_TEST_MAX_TOTAL);
+    const preprodMaxTotal = optionalPositiveIntEnv(env.PREPRODUCTION_SMS_MAX_TOTAL);
 
     let reservation;
     try {
@@ -332,6 +339,7 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
         maxDailyGlobal,
         isLiveTestMode,
         liveTestMaxTotal,
+        preprodMaxTotal,
         nowMs,
       });
     } catch (err) {

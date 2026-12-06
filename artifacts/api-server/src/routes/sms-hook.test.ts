@@ -22,6 +22,7 @@ import {
   resolveAuthCapabilities,
   verifyStandardWebhookSignature,
 } from "./sms-hook";
+import healthRouter from "./health";
 
 const DEV_HOOK_SECRET = "v1,whsec_bG9jYWxfZGV2X3Rlc3Rfc2VjcmV0X2Zvcl9mbGVldHdhbGE=";
 
@@ -51,6 +52,7 @@ class InMemoryTestSecurityStore implements SmsSecurityStore {
   phoneLimits = new Map<string, { lastSent: number; hourStart: number; hourCount: number; dayKey: string; dayCount: number }>();
   dailyBudget = new Map<string, number>();
   liveTestTotal = 0;
+  preprodTotal = 0;
 
   async reserveSlot(input: ReserveSmsSlotInput): Promise<ReserveSmsSlotResult> {
     if (this.seenIds.has(input.webhookId)) {
@@ -146,12 +148,25 @@ class InMemoryTestSecurityStore implements SmsSecurityStore {
       };
     }
 
+    if (!input.simulated && input.preprodMaxTotal && input.preprodMaxTotal > 0 && this.preprodTotal >= input.preprodMaxTotal) {
+      return {
+        allowed: false,
+        decision: "preprod_total_quota_exhausted",
+        httpStatus: 429,
+        retryAfterSec: 3600,
+        reason: "Cumulative pre-production SMS budget cap reached",
+        dailyCount: gCount,
+        liveTestTotal: this.preprodTotal,
+      };
+    }
+
     entry.lastSent = now;
     entry.hourCount += 1;
     entry.dayCount += 1;
     this.phoneLimits.set(input.phone, entry);
     this.dailyBudget.set(dayKey, gCount + 1);
     if (input.isLiveTestMode) this.liveTestTotal += 1;
+    if (!input.simulated && input.preprodMaxTotal && input.preprodMaxTotal > 0) this.preprodTotal += 1;
 
     return {
       allowed: true,
@@ -856,4 +871,89 @@ test("Pre-production SMS allowlist blocks unauthorized phones before quota/credi
       assert.equal(upstreamCalls, 1);
     },
   );
+});
+
+test("Cumulative pre-production SMS cap holds across days and /healthz reports V2 release commit metadata", async () => {
+  let nowMs = 1_760_600_000_000;
+  let upstreamCalls = 0;
+  const store = new InMemoryTestSecurityStore();
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: "production",
+    SUPABASE_URL: "https://example-hosted.supabase.co",
+    ENABLE_PHONE_AUTH: "true",
+    SMS_PROVIDER: "connectotp",
+    CONNECTOTP_MODE: "live",
+    ALLOW_SIMULATED_SMS_TEST_MODE: "false",
+    CONNECTOTP_SECRET_KEY: "sk_live_preprod_budget_test",
+    SUPABASE_AUTH_SMS_HOOK_SECRET: DEV_HOOK_SECRET,
+    PREPRODUCTION_SMS_ALLOWLIST_ONLY: "true",
+    PREPRODUCTION_ALLOWED_PHONES: "+919876543210",
+    PREPRODUCTION_SMS_MAX_TOTAL: "2",
+    SMS_RESEND_COOLDOWN_SECONDS: "30",
+    MAX_SMS_PER_PHONE_PER_HOUR: "5",
+    MAX_SMS_PER_PHONE_PER_DAY: "10",
+    MAX_SMS_PER_DAY: "20",
+  };
+
+  await withHookServer(
+    env,
+    async () => {
+      upstreamCalls += 1;
+      return new Response(JSON.stringify({ id: `cum_${upstreamCalls}`, status: "queued" }), { status: 202 });
+    },
+    () => nowMs,
+    store,
+    async (baseUrl) => {
+      const body = JSON.stringify({ user: { phone: "+919876543210" }, sms: { otp: "123456" } });
+
+      // Day 1: 2 OTPs allowed
+      for (const idx of [1, 2]) {
+        nowMs += 35_000;
+        const r = await fetch(`${baseUrl}/auth/sms-hook`, {
+          method: "POST",
+          headers: signWebhookPayload({
+            rawBody: body,
+            webhookId: `wh_cum_${idx}`,
+            timestampSec: Math.floor(nowMs / 1000),
+            secret: DEV_HOOK_SECRET,
+          }),
+          body,
+        });
+        assert.equal(r.status, 200);
+      }
+
+      // Day 2 (+24h): daily limits reset, yet cumulative cap (2 total) still blocks 3rd dispatch -> 429
+      nowMs += 86_400_000;
+      const blockedDay2 = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: body,
+          webhookId: "wh_cum_3_day2",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body,
+      });
+      assert.equal(blockedDay2.status, 429);
+      assert.equal(upstreamCalls, 2);
+    },
+  );
+
+  // Verify /healthz contract includes V2 release & commit fields
+  const app = express();
+  app.use("/api", healthRouter);
+  const srv = await new Promise<http.Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  try {
+    const addr = srv.address() as { port: number };
+    const r = await fetch(`http://127.0.0.1:${addr.port}/api/healthz`);
+    assert.equal(r.status, 200);
+    const payload = (await r.json()) as { status: string; release: string; commit: string };
+    assert.equal(payload.status, "ok");
+    assert.equal(payload.release, "fleetwala-v2");
+    assert.equal(typeof payload.commit, "string");
+  } finally {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
 });

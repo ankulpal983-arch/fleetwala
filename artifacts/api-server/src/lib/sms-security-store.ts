@@ -41,6 +41,7 @@ export interface ReserveSmsSlotInput {
   maxDailyGlobal: number;
   isLiveTestMode: boolean;
   liveTestMaxTotal: number;
+  preprodMaxTotal?: number | null;
   nowMs?: number;
 }
 
@@ -101,7 +102,7 @@ export class PostgresSmsSecurityStore implements SmsSecurityStore {
       live_test_total: number;
     }>(
       `select allowed, decision, http_status, retry_after_sec, reason, daily_count, live_test_total
-       from public.reserve_sms_otp_slot($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz)`,
+       from public.reserve_sms_otp_slot($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13)`,
       [
         input.webhookId,
         phoneHash,
@@ -115,6 +116,7 @@ export class PostgresSmsSecurityStore implements SmsSecurityStore {
         input.isLiveTestMode,
         input.liveTestMaxTotal,
         nowIso,
+        input.preprodMaxTotal ?? null,
       ],
     );
 

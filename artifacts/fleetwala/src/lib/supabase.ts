@@ -313,7 +313,14 @@ const DEFAULT_DISABLED_CAPABILITIES: AuthCapabilities = {
 };
 
 function resolveApiBaseUrl(): string {
-  const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  const metaEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : undefined;
+  const procEnv = typeof process !== 'undefined' && process.env ? process.env : undefined;
+  const configured = (
+    (metaEnv?.VITE_API_BASE_URL as string | undefined) ||
+    (metaEnv?.VITE_API_URL as string | undefined) ||
+    procEnv?.VITE_API_BASE_URL ||
+    procEnv?.VITE_API_URL
+  )?.trim();
   if (configured) return configured.replace(/\/+$/, '');
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('fleetwala.app')) {
     return 'https://api.fleetwala.app';

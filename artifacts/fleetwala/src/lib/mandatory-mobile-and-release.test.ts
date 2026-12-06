@@ -148,9 +148,18 @@ describe('Mandatory Verified Mobile & Pre-Production Release Hardening', () => {
     const hookSrc = readSrc('../api-server/src/routes/sms-hook.ts');
     assert.ok(hookSrc.includes('checkPreproductionSmsAllowlist'));
     assert.ok(hookSrc.includes('PREPRODUCTION_SMS_ALLOWLIST_ONLY'));
+    assert.ok(hookSrc.includes('PREPRODUCTION_SMS_MAX_TOTAL'));
     assert.ok(
       hookSrc.indexOf('checkPreproductionSmsAllowlist') < hookSrc.indexOf('securityStore.reserveSlot'),
       'SMS allowlist check must run strictly before reserveSlot()',
     );
+
+    const mig033 = readSrc('../../supabase/migrations/033_sms_cumulative_preproduction_cap.sql');
+    assert.ok(mig033.includes('global_preproduction_live_total'));
+    assert.ok(mig033.includes('p_preprod_max_total integer default null'));
+
+    const supabaseSrc = readSrc('src/lib/supabase.ts');
+    assert.ok(supabaseSrc.includes('VITE_API_BASE_URL'));
+    assert.ok(supabaseSrc.includes('VITE_API_URL'));
   });
 });
