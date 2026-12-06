@@ -281,7 +281,9 @@ export async function signInWithOAuth(provider: 'google' | 'github', targetRole:
 
 export type AuthCapabilities = {
   phoneAuthEnabled: boolean;
-  mode: 'msg91_hook' | 'local_test' | 'disabled';
+  mode: 'connectotp_test' | 'connectotp_live' | 'msg91_hook' | 'local_test' | 'disabled';
+  provider?: 'connectotp' | 'msg91' | 'local_test';
+  simulated?: boolean;
   otpLength: number;
   resendCooldownSeconds: number;
 };
@@ -311,12 +313,20 @@ export async function fetchAuthCapabilities(): Promise<AuthCapabilities> {
     });
     if (!res.ok) return DEFAULT_DISABLED_CAPABILITIES;
     const data = (await res.json()) as Partial<AuthCapabilities>;
+    const allowedModes: AuthCapabilities['mode'][] = [
+      'connectotp_test',
+      'connectotp_live',
+      'msg91_hook',
+      'local_test',
+      'disabled',
+    ];
     return {
       phoneAuthEnabled: Boolean(data.phoneAuthEnabled),
-      mode:
-        data.mode === 'msg91_hook' || data.mode === 'local_test'
-          ? data.mode
-          : 'disabled',
+      mode: allowedModes.includes(data.mode as AuthCapabilities['mode'])
+        ? (data.mode as AuthCapabilities['mode'])
+        : 'disabled',
+      provider: data.provider,
+      simulated: Boolean(data.simulated),
       otpLength: typeof data.otpLength === 'number' && data.otpLength > 0 ? data.otpLength : 6,
       resendCooldownSeconds:
         typeof data.resendCooldownSeconds === 'number' && data.resendCooldownSeconds > 0
