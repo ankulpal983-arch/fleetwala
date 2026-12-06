@@ -756,7 +756,7 @@ export function Login() {
             <div className="flex items-start gap-2.5 rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
               <Info className="h-4 w-4 shrink-0 text-primary mt-0.5" />
               <span>
-                <strong>Phone OTP Notice:</strong> SMS OTP (MSG91) is deferred for pre-production to remove external gateway blockers. Phone numbers remain optional profile fields.
+                <strong>Mobile Verification:</strong> Enter your mobile number to receive a verification code when enabled, or sign in with Google, GitHub, or email.
               </span>
             </div>
           </div>
@@ -975,17 +975,17 @@ export function Login() {
                 >
                   <span className="flex items-center gap-1.5 font-medium">
                     <Phone className="h-3.5 w-3.5" />
-                    Mobile Phone OTP (MSG91)
+                    Mobile Phone OTP
                   </span>
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono uppercase text-muted-foreground">
-                    {showPhoneTab ? 'Hide' : 'Deferred (Coming Soon)'}
+                    {showPhoneTab ? 'Hide' : 'Mobile OTP'}
                   </span>
                 </button>
 
                 {showPhoneTab && (
                   <div className="mt-3 rounded-lg border bg-muted/40 p-3 text-xs space-y-3">
                     <p className="text-muted-foreground">
-                      Mobile OTP with MSG91 DLT gateway is deferred for pre-production to avoid third-party SMS failures. You can test the input validation below:
+                      Enter your mobile number to receive a verification code. Standard carrier and rate limits apply:
                     </p>
                     {!otpSent ? (
                       <form

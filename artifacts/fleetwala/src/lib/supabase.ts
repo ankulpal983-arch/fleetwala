@@ -281,7 +281,7 @@ export async function signInWithOAuth(provider: 'google' | 'github', targetRole:
 
 export type AuthCapabilities = {
   phoneAuthEnabled: boolean;
-  mode: 'connectotp_test' | 'connectotp_live' | 'msg91_hook' | 'local_test' | 'disabled';
+  mode: 'connectotp_test' | 'connectotp_live_test' | 'connectotp_live' | 'msg91_hook' | 'local_test' | 'disabled';
   provider?: 'connectotp' | 'msg91' | 'local_test';
   simulated?: boolean;
   otpLength: number;
@@ -315,6 +315,7 @@ export async function fetchAuthCapabilities(): Promise<AuthCapabilities> {
     const data = (await res.json()) as Partial<AuthCapabilities>;
     const allowedModes: AuthCapabilities['mode'][] = [
       'connectotp_test',
+      'connectotp_live_test',
       'connectotp_live',
       'msg91_hook',
       'local_test',
@@ -339,8 +340,7 @@ export async function fetchAuthCapabilities(): Promise<AuthCapabilities> {
 }
 
 /**
- * Mobile Phone OTP via Supabase Auth (`send_sms` Hook -> MSG91 Flow API in production,
- * or local Supabase `test_otp` in isolated development).
+ * Mobile Phone OTP via Supabase Auth (`send_sms` Hook -> server SMS provider adapter).
  */
 export async function sendPhoneOtp(
   phone: string,

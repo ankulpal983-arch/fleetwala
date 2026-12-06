@@ -11,19 +11,22 @@ import {
   type FetchLike,
   type SmsProviderId,
 } from "../lib/sms-provider";
+import {
+  defaultPostgresSmsSecurityStore,
+  type SmsSecurityStore,
+} from "../lib/sms-security-store";
 
 const INDIAN_E164_RX = /^\+91[6-9]\d{9}$/;
 const HOOK_MAX_AGE_SECONDS = 300;
-const RESEND_COOLDOWN_MS = 30_000;
-const PHONE_HOURLY_WINDOW_MS = 60 * 60 * 1000;
-
-interface PhoneThrottleEntry {
-  lastSentAt: number;
-  timestamps: number[];
-}
+const DEFAULT_COOLDOWN_SECONDS = 30;
+const DEFAULT_MAX_PER_PHONE_HOUR = 5;
+const DEFAULT_MAX_PER_PHONE_DAY = 10;
+const DEFAULT_MAX_DAILY_GLOBAL = 20;
+const DEFAULT_LIVE_TEST_MAX_TOTAL = 3;
 
 export type AuthSmsMode =
   | "connectotp_test"
+  | "connectotp_live_test"
   | "connectotp_live"
   | "msg91_hook"
   | "local_test"
@@ -43,15 +46,20 @@ export function maskPhone(e164: string): string {
   return `${e164.slice(0, 3)}XXXXXX${e164.slice(-4)}`;
 }
 
+function positiveIntEnv(raw: string | undefined, fallback: number): number {
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 /**
- * Resolves server-side phone auth capabilities without exposing secrets.
- * Fails closed unless ENABLE_PHONE_AUTH=true and the selected provider
- * passes environment + key safety checks.
+ * Resolves server-side phone auth capabilities without exposing secrets,
+ * allowed test phone numbers, or credit counters.
  */
 export function resolveAuthCapabilities(env: NodeJS.ProcessEnv = process.env): AuthCapabilitiesPayload {
   const provider = resolveSelectedSmsProvider(env);
   const flagEnabled = env.ENABLE_PHONE_AUTH === "true";
   const hasHookSecret = Boolean(env.SUPABASE_AUTH_SMS_HOOK_SECRET?.trim());
+  const cooldownSec = positiveIntEnv(env.SMS_RESEND_COOLDOWN_SECONDS, DEFAULT_COOLDOWN_SECONDS);
 
   if (!flagEnabled) {
     return {
@@ -60,20 +68,26 @@ export function resolveAuthCapabilities(env: NodeJS.ProcessEnv = process.env): A
       provider,
       simulated: false,
       otpLength: 6,
-      resendCooldownSeconds: 30,
+      resendCooldownSeconds: cooldownSec,
     };
   }
 
-  // Never allow fixed Supabase test OTP config or offline local_test bypass in production
+  // Strictly block simulated/local test SMS flags or fixed test OTP markers in production
   const isProd = env.NODE_ENV === "production";
-  if (isProd && env.LOCAL_TEST_SMS_ENABLED === "true") {
+  if (
+    isProd &&
+    (env.LOCAL_TEST_SMS_ENABLED === "true" ||
+      env.GOTRUE_SMS_TEST_OTP?.trim() ||
+      env.ENABLE_CONTROLLED_LIVE_SMS_TEST === "true" ||
+      env.CONNECTOTP_MODE?.trim().toLowerCase() === "live_test")
+  ) {
     return {
       phoneAuthEnabled: false,
       mode: "disabled",
       provider,
       simulated: false,
       otpLength: 6,
-      resendCooldownSeconds: 30,
+      resendCooldownSeconds: cooldownSec,
     };
   }
 
@@ -86,17 +100,24 @@ export function resolveAuthCapabilities(env: NodeJS.ProcessEnv = process.env): A
         provider: "connectotp",
         simulated: false,
         otpLength: 6,
-        resendCooldownSeconds: 30,
+        resendCooldownSeconds: cooldownSec,
       };
     }
 
+    const mode: AuthSmsMode =
+      check.mode === "test"
+        ? "connectotp_test"
+        : check.mode === "live_test"
+          ? "connectotp_live_test"
+          : "connectotp_live";
+
     return {
       phoneAuthEnabled: true,
-      mode: check.mode === "test" ? "connectotp_test" : "connectotp_live",
+      mode,
       provider: "connectotp",
       simulated: check.mode === "test",
       otpLength: 6,
-      resendCooldownSeconds: 30,
+      resendCooldownSeconds: cooldownSec,
     };
   }
 
@@ -108,11 +129,10 @@ export function resolveAuthCapabilities(env: NodeJS.ProcessEnv = process.env): A
       provider: "msg91",
       simulated: false,
       otpLength: 6,
-      resendCooldownSeconds: 30,
+      resendCooldownSeconds: cooldownSec,
     };
   }
 
-  // Explicit offline local_test mode is strictly forbidden in production or against hosted Supabase
   const localTestAllowed =
     !isProd &&
     env.LOCAL_TEST_SMS_ENABLED === "true" &&
@@ -124,7 +144,7 @@ export function resolveAuthCapabilities(env: NodeJS.ProcessEnv = process.env): A
     provider: "local_test",
     simulated: localTestAllowed,
     otpLength: 6,
-    resendCooldownSeconds: 30,
+    resendCooldownSeconds: cooldownSec,
   };
 }
 
@@ -177,61 +197,14 @@ export interface CreateSmsHookRouterOptions {
   getEnv?: () => NodeJS.ProcessEnv;
   fetchImpl?: FetchLike;
   nowFn?: () => number;
+  securityStore?: SmsSecurityStore;
 }
 
 export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): IRouter {
   const router: IRouter = Router();
   const getEnv = options.getEnv ?? (() => process.env);
   const nowFn = options.nowFn ?? (() => Date.now());
-
-  // NOTE: Process-local state; multi-instance production requires a shared store (see docs/v2/19).
-  const phoneLimits = new Map<string, PhoneThrottleEntry>();
-  const seenWebhookIds = new Map<string, number>();
-  let dailyCounter = { day: new Date(nowFn()).toISOString().slice(0, 10), count: 0 };
-
-  function pruneReplayIds(nowMs: number) {
-    const maxAgeMs = HOOK_MAX_AGE_SECONDS * 1000;
-    for (const [id, seenAt] of seenWebhookIds.entries()) {
-      if (nowMs - seenAt > maxAgeMs) {
-        seenWebhookIds.delete(id);
-      }
-    }
-  }
-
-  function checkAndRecordSmsRateLimit(
-    e164: string,
-    env: NodeJS.ProcessEnv,
-    nowMs: number,
-  ): { ok: true } | { ok: false; retryAfterSec: number; reason: string } {
-    const maxPerHour = Number(env.MAX_SMS_PER_PHONE_PER_HOUR) || 5;
-    const maxPerDay = Number(env.MAX_SMS_PER_DAY) || 500;
-
-    const today = new Date(nowMs).toISOString().slice(0, 10);
-    if (dailyCounter.day !== today) {
-      dailyCounter = { day: today, count: 0 };
-    }
-    if (dailyCounter.count >= maxPerDay) {
-      return { ok: false, retryAfterSec: 3600, reason: "Daily SMS budget protection limit reached" };
-    }
-
-    const entry = phoneLimits.get(e164) ?? { lastSentAt: 0, timestamps: [] };
-    if (entry.lastSentAt > 0 && nowMs - entry.lastSentAt < RESEND_COOLDOWN_MS) {
-      const retryAfterSec = Math.ceil((RESEND_COOLDOWN_MS - (nowMs - entry.lastSentAt)) / 1000);
-      return { ok: false, retryAfterSec, reason: "Please wait 30 seconds before requesting another OTP" };
-    }
-
-    const recent = entry.timestamps.filter((t) => nowMs - t < PHONE_HOURLY_WINDOW_MS);
-    if (recent.length >= maxPerHour) {
-      const oldest = recent[0] ?? nowMs;
-      const retryAfterSec = Math.max(60, Math.ceil((PHONE_HOURLY_WINDOW_MS - (nowMs - oldest)) / 1000));
-      return { ok: false, retryAfterSec, reason: "Hourly OTP limit reached for this number" };
-    }
-
-    recent.push(nowMs);
-    phoneLimits.set(e164, { lastSentAt: nowMs, timestamps: recent });
-    dailyCounter.count += 1;
-    return { ok: true };
-  }
+  const securityStore = options.securityStore ?? defaultPostgresSmsSecurityStore;
 
   router.get("/auth/capabilities", (_req: Request, res: Response) => {
     res.json(resolveAuthCapabilities(getEnv()));
@@ -261,14 +234,6 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
       return;
     }
 
-    pruneReplayIds(nowMs);
-    if (seenWebhookIds.has(webhookId)) {
-      logger.warn({ webhookId }, "Rejected duplicate Supabase Send SMS Hook replay");
-      res.status(409).json({ error: { http_code: 409, message: "Duplicate webhook request rejected" } });
-      return;
-    }
-    seenWebhookIds.set(webhookId, nowMs);
-
     const phone = String(req.body?.user?.phone ?? "").trim();
     const otp = String(req.body?.sms?.otp ?? "").trim();
     const normalizedPhone = phone.startsWith("+") ? phone : `+${phone}`;
@@ -281,19 +246,98 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
     const caps = resolveAuthCapabilities(env);
     if (!caps.phoneAuthEnabled) {
       logger.warn({ provider: caps.provider, mode: caps.mode }, "Rejected SMS hook because selected provider is disabled or misconfigured");
-      res.status(503).json({ error: { http_code: 503, message: "Selected SMS provider is not enabled" } });
+      res.status(503).json({ error: { http_code: 503, message: "SMS authentication service is not enabled" } });
       return;
     }
 
-    const limit = checkAndRecordSmsRateLimit(normalizedPhone, env, nowMs);
-    if (!limit.ok) {
-      logger.warn({ phone: maskPhone(normalizedPhone), reason: limit.reason }, "SMS hook rate limit triggered");
-      res.setHeader("Retry-After", String(limit.retryAfterSec));
-      res.status(429).json({ error: { http_code: 429, message: limit.reason } });
+    // Controlled Live SMS Testing allowlist check BEFORE consuming any quota or credit
+    const isLiveTestMode = caps.mode === "connectotp_live_test";
+    if (isLiveTestMode) {
+      const allowedPhone = env.LIVE_SMS_TEST_ALLOWED_PHONE?.trim() || "";
+      if (!INDIAN_E164_RX.test(allowedPhone) || normalizedPhone !== allowedPhone) {
+        logger.warn(
+          { phone: maskPhone(normalizedPhone), mode: caps.mode },
+          "Blocked unauthorized mobile number in controlled live SMS testing mode",
+        );
+        res.status(403).json({
+          error: {
+            http_code: 403,
+            message: "This mobile number is not authorized for controlled live SMS testing",
+          },
+        });
+        return;
+      }
+    }
+
+    const cooldownSeconds = positiveIntEnv(env.SMS_RESEND_COOLDOWN_SECONDS, DEFAULT_COOLDOWN_SECONDS);
+    const maxPerPhoneHour = positiveIntEnv(env.MAX_SMS_PER_PHONE_PER_HOUR, DEFAULT_MAX_PER_PHONE_HOUR);
+    const maxPerPhoneDay = positiveIntEnv(env.MAX_SMS_PER_PHONE_PER_DAY, DEFAULT_MAX_PER_PHONE_DAY);
+    const maxDailyGlobal = positiveIntEnv(env.MAX_SMS_PER_DAY, DEFAULT_MAX_DAILY_GLOBAL);
+    const liveTestMaxTotal = positiveIntEnv(env.LIVE_SMS_TEST_MAX_TOTAL, DEFAULT_LIVE_TEST_MAX_TOTAL);
+
+    let reservation;
+    try {
+      reservation = await securityStore.reserveSlot({
+        webhookId,
+        phone: normalizedPhone,
+        provider: caps.provider,
+        mode: caps.mode,
+        simulated: caps.simulated,
+        cooldownSeconds,
+        maxPerPhoneHour,
+        maxPerPhoneDay,
+        maxDailyGlobal,
+        isLiveTestMode,
+        liveTestMaxTotal,
+        nowMs,
+      });
+    } catch (err) {
+      // Fail closed cleanly if persistent Postgres security store is unreachable
+      logger.error(
+        {
+          phone: maskPhone(normalizedPhone),
+          err: err instanceof Error ? err.message : "store_error",
+        },
+        "Persistent SMS security store unavailable; failing closed",
+      );
+      res.status(503).json({
+        error: { http_code: 503, message: "SMS security controls unavailable; request rejected" },
+      });
+      return;
+    }
+
+    if (!reservation.allowed) {
+      if (reservation.retryAfterSec > 0) {
+        res.setHeader("Retry-After", String(reservation.retryAfterSec));
+      }
+      logger.warn(
+        {
+          phone: maskPhone(normalizedPhone),
+          webhookId,
+          decision: reservation.decision,
+          httpStatus: reservation.httpStatus,
+        },
+        "SMS hook rejected by persistent replay/rate-limit guard",
+      );
+      res.status(reservation.httpStatus).json({
+        error: {
+          http_code: reservation.httpStatus,
+          message: reservation.reason || "SMS request blocked by rate or replay controls",
+        },
+      });
       return;
     }
 
     if (caps.mode === "local_test") {
+      await securityStore
+        .finalizeEvent({
+          webhookId,
+          decision: "local_test",
+          creditConsumed: false,
+          httpStatus: 200,
+        })
+        .catch(() => undefined);
+
       logger.info(
         { phone: maskPhone(normalizedPhone), provider: "local_test", status: "local_test" },
         "Local offline SMS hook accepted (OTP suppressed from logs)",
@@ -302,7 +346,7 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
       return;
     }
 
-    // Strict selected-provider dispatch with ZERO automatic cross-provider failover
+    // Strict single-attempt dispatch via selected provider (ZERO automatic retries or paid fallback)
     const result =
       caps.provider === "connectotp"
         ? await dispatchViaConnectOtp({
@@ -317,6 +361,24 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
             env,
             fetchImpl: options.fetchImpl,
           });
+
+    // Conservatively count ambiguous timeouts toward live credit consumption so retries never bypass budget
+    const creditConsumed = !caps.simulated && (result.ok || result.status === "timeout");
+
+    await securityStore
+      .finalizeEvent({
+        webhookId,
+        decision: result.status,
+        creditConsumed,
+        providerMessageId: result.messageId,
+        httpStatus: result.httpStatus ?? (result.ok ? 200 : 502),
+      })
+      .catch((err) => {
+        logger.error(
+          { webhookId, err: err instanceof Error ? err.message : "finalize_error" },
+          "Failed to finalize persistent SMS webhook event status",
+        );
+      });
 
     if (!result.ok) {
       const status = result.httpStatus ?? 502;
@@ -343,6 +405,7 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
       {
         phone: maskPhone(normalizedPhone),
         provider: result.provider,
+        mode: caps.mode,
         deliveryStatus: result.status,
         simulated: result.simulated,
         messageId: result.messageId,

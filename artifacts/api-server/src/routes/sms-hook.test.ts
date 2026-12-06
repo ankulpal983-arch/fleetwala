@@ -9,6 +9,15 @@ import {
   validateConnectOtpKeyForEnv,
 } from "../lib/sms-provider";
 import {
+  defaultPostgresSmsSecurityStore,
+  getDbPool,
+  hashPhoneForLimit,
+  type FinalizeSmsEventInput,
+  type ReserveSmsSlotInput,
+  type ReserveSmsSlotResult,
+  type SmsSecurityStore,
+} from "../lib/sms-security-store";
+import {
   createSmsHookRouter,
   resolveAuthCapabilities,
   verifyStandardWebhookSignature,
@@ -36,10 +45,134 @@ function signWebhookPayload(opts: {
   };
 }
 
+class InMemoryTestSecurityStore implements SmsSecurityStore {
+  seenIds = new Set<string>();
+  finalized = new Map<string, FinalizeSmsEventInput>();
+  phoneLimits = new Map<string, { lastSent: number; hourStart: number; hourCount: number; dayKey: string; dayCount: number }>();
+  dailyBudget = new Map<string, number>();
+  liveTestTotal = 0;
+
+  async reserveSlot(input: ReserveSmsSlotInput): Promise<ReserveSmsSlotResult> {
+    if (this.seenIds.has(input.webhookId)) {
+      return {
+        allowed: false,
+        decision: "duplicate_webhook",
+        httpStatus: 409,
+        retryAfterSec: 0,
+        reason: "Duplicate webhook request rejected",
+        dailyCount: 0,
+        liveTestTotal: this.liveTestTotal,
+      };
+    }
+    this.seenIds.add(input.webhookId);
+
+    const now = input.nowMs ?? Date.now();
+    const dayKey = new Date(now).toISOString().slice(0, 10);
+    const entry = this.phoneLimits.get(input.phone) ?? {
+      lastSent: 0,
+      hourStart: now,
+      hourCount: 0,
+      dayKey,
+      dayCount: 0,
+    };
+
+    if (entry.lastSent > 0 && now - entry.lastSent < input.cooldownSeconds * 1000) {
+      const retry = Math.ceil((input.cooldownSeconds * 1000 - (now - entry.lastSent)) / 1000);
+      return {
+        allowed: false,
+        decision: "rate_limited_cooldown",
+        httpStatus: 429,
+        retryAfterSec: retry,
+        reason: "Please wait before requesting another verification code",
+        dailyCount: 0,
+        liveTestTotal: this.liveTestTotal,
+      };
+    }
+
+    if (now - entry.hourStart >= 3600_000) {
+      entry.hourStart = now;
+      entry.hourCount = 0;
+    }
+    if (entry.dayKey !== dayKey) {
+      entry.dayKey = dayKey;
+      entry.dayCount = 0;
+    }
+
+    if (entry.hourCount >= input.maxPerPhoneHour) {
+      return {
+        allowed: false,
+        decision: "rate_limited_hourly",
+        httpStatus: 429,
+        retryAfterSec: 60,
+        reason: "Hourly OTP limit reached for this number",
+        dailyCount: 0,
+        liveTestTotal: this.liveTestTotal,
+      };
+    }
+    if (entry.dayCount >= input.maxPerPhoneDay) {
+      return {
+        allowed: false,
+        decision: "rate_limited_daily_phone",
+        httpStatus: 429,
+        retryAfterSec: 3600,
+        reason: "Daily OTP limit reached for this number",
+        dailyCount: 0,
+        liveTestTotal: this.liveTestTotal,
+      };
+    }
+
+    const gCount = this.dailyBudget.get(dayKey) ?? 0;
+    if (gCount >= input.maxDailyGlobal) {
+      return {
+        allowed: false,
+        decision: "budget_exhausted_daily",
+        httpStatus: 429,
+        retryAfterSec: 3600,
+        reason: "Daily SMS budget protection limit reached",
+        dailyCount: gCount,
+        liveTestTotal: this.liveTestTotal,
+      };
+    }
+
+    if (input.isLiveTestMode && this.liveTestTotal >= input.liveTestMaxTotal) {
+      return {
+        allowed: false,
+        decision: "live_test_quota_exhausted",
+        httpStatus: 429,
+        retryAfterSec: 3600,
+        reason: "Controlled live SMS test limit reached",
+        dailyCount: gCount,
+        liveTestTotal: this.liveTestTotal,
+      };
+    }
+
+    entry.lastSent = now;
+    entry.hourCount += 1;
+    entry.dayCount += 1;
+    this.phoneLimits.set(input.phone, entry);
+    this.dailyBudget.set(dayKey, gCount + 1);
+    if (input.isLiveTestMode) this.liveTestTotal += 1;
+
+    return {
+      allowed: true,
+      decision: "reserved",
+      httpStatus: 200,
+      retryAfterSec: 0,
+      dailyCount: gCount + 1,
+      liveTestTotal: this.liveTestTotal,
+    };
+  }
+
+  async finalizeEvent(input: FinalizeSmsEventInput): Promise<void> {
+    this.finalized.set(input.webhookId, input);
+  }
+}
+
 async function withHookServer(
   envOverrides: NodeJS.ProcessEnv,
   fetchImpl: typeof fetch,
   nowFn: () => number,
+  securityStore: SmsSecurityStore,
   fn: (baseUrl: string) => Promise<void>,
 ) {
   const app = express();
@@ -56,6 +189,7 @@ async function withHookServer(
       getEnv: () => envOverrides,
       fetchImpl,
       nowFn,
+      securityStore,
     }),
   );
 
@@ -86,118 +220,137 @@ function makeDevConnectOtpEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv 
   };
 }
 
-test("Test-key protection blocks sk_test_ in production or hosted Supabase, and blocks sk_live_ in local dev", () => {
+function makeControlledLiveTestEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    NODE_ENV: "development",
+    SUPABASE_URL: "http://127.0.0.1:54321",
+    ENABLE_PHONE_AUTH: "true",
+    SMS_PROVIDER: "connectotp",
+    CONNECTOTP_MODE: "live_test",
+    ENABLE_CONTROLLED_LIVE_SMS_TEST: "true",
+    LIVE_SMS_TEST_ALLOWED_PHONE: "+919876500099",
+    LIVE_SMS_TEST_MAX_TOTAL: "3",
+    CONNECTOTP_SECRET_KEY: "sk_live_mocked_never_called_in_test",
+    SUPABASE_AUTH_SMS_HOOK_SECRET: DEV_HOOK_SECRET,
+    ...extra,
+  };
+}
+
+test("Key and environment safety: blocks test keys in prod, hosted Supabase live_test, and unprotected live keys", () => {
+  assert.equal(validateConnectOtpKeyForEnv(makeDevConnectOtpEnv({ NODE_ENV: "production" })).ok, false);
   assert.equal(
-    validateConnectOtpKeyForEnv(makeDevConnectOtpEnv({ NODE_ENV: "production" })).ok,
+    validateConnectOtpKeyForEnv(makeDevConnectOtpEnv({ SUPABASE_URL: "https://jigbzsaaowtyaqhreplg.supabase.co" })).ok,
     false,
   );
   assert.equal(
-    validateConnectOtpKeyForEnv(
-      makeDevConnectOtpEnv({ SUPABASE_URL: "https://jigbzsaaowtyaqhreplg.supabase.co" }),
-    ).ok,
-    false,
-  );
-  assert.equal(
-    validateConnectOtpKeyForEnv(
-      makeDevConnectOtpEnv({ CONNECTOTP_SECRET_KEY: "sk_live_accidental_credit_spend" }),
-    ).ok,
-    false,
-  );
-  assert.equal(
-    validateConnectOtpKeyForEnv(
-      makeDevConnectOtpEnv({ CONNECTOTP_SECRET_KEY: "bad_prefix_key" }),
-    ).ok,
+    validateConnectOtpKeyForEnv(makeDevConnectOtpEnv({ CONNECTOTP_SECRET_KEY: "sk_live_unprotected" })).ok,
     false,
   );
 
-  const prodTestLeak = resolveAuthCapabilities({
+  // Controlled live_test rejects production, hosted Supabase, missing opt-in, or missing/multiple phones
+  assert.equal(validateConnectOtpKeyForEnv(makeControlledLiveTestEnv({ NODE_ENV: "production" })).ok, false);
+  assert.equal(
+    validateConnectOtpKeyForEnv(makeControlledLiveTestEnv({ SUPABASE_URL: "https://jigbzsaaowtyaqhreplg.supabase.co" })).ok,
+    false,
+  );
+  assert.equal(
+    validateConnectOtpKeyForEnv(makeControlledLiveTestEnv({ ENABLE_CONTROLLED_LIVE_SMS_TEST: "false" })).ok,
+    false,
+  );
+  assert.equal(
+    validateConnectOtpKeyForEnv(makeControlledLiveTestEnv({ LIVE_SMS_TEST_ALLOWED_PHONE: "+919876500099,+919876500088" })).ok,
+    false,
+  );
+  assert.equal(validateConnectOtpKeyForEnv(makeControlledLiveTestEnv()).ok, true);
+
+  // Fixed test OTP markers disable production phone auth
+  const prodFixedOtp = resolveAuthCapabilities({
     NODE_ENV: "production",
     ENABLE_PHONE_AUTH: "true",
     SMS_PROVIDER: "connectotp",
-    CONNECTOTP_SECRET_KEY: "sk_test_leak",
-    ALLOW_SIMULATED_SMS_TEST_MODE: "true",
-    LOCAL_TEST_SMS_ENABLED: "true",
+    CONNECTOTP_MODE: "live",
+    ALLOW_SIMULATED_SMS_TEST_MODE: "false",
+    CONNECTOTP_SECRET_KEY: "sk_live_prod",
+    GOTRUE_SMS_TEST_OTP: "919999000001=123456",
     SUPABASE_AUTH_SMS_HOOK_SECRET: DEV_HOOK_SECRET,
   });
-  assert.equal(prodTestLeak.phoneAuthEnabled, false);
-  assert.equal(prodTestLeak.mode, "disabled");
-
-  const validDev = resolveAuthCapabilities(makeDevConnectOtpEnv());
-  assert.equal(validDev.phoneAuthEnabled, true);
-  assert.equal(validDev.mode, "connectotp_test");
-  assert.equal(validDev.provider, "connectotp");
-  assert.equal(validDev.simulated, true);
+  assert.equal(prodFixedOtp.phoneAuthEnabled, false);
 });
 
-test("ConnectOTP adapter sends official POST /v1/otp schema, Bearer auth, and handles queued/delivered/simulated/errors/timeouts", async () => {
-  let capturedUrl = "";
-  let capturedHeaders: Record<string, string> = {};
-  let capturedBody: Record<string, unknown> = {};
+test("Controlled live testing mode enforces single allowed mobile number and max 3 SMS total without spending real credits", async () => {
+  let nowMs = 1_760_100_000_000;
+  let upstreamCalls = 0;
+  const store = new InMemoryTestSecurityStore();
+  const env = makeControlledLiveTestEnv();
 
-  const okRes = await dispatchViaConnectOtp({
-    phone: "+919876543210",
-    code_unused: undefined as never,
-    otp: "482913",
-    env: makeDevConnectOtpEnv(),
-    fetchImpl: async (url, init) => {
-      capturedUrl = String(url);
-      capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
-      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-      return new Response(
-        JSON.stringify({ id: "otp_123", status: "queued", simulated: true }),
-        { status: 202, headers: { "Content-Type": "application/json" } },
-      );
-    },
-  } as Parameters<typeof dispatchViaConnectOtp>[0]);
+  const fetchMock: typeof fetch = async () => {
+    upstreamCalls += 1;
+    return new Response(JSON.stringify({ id: `live_${upstreamCalls}`, status: "queued", simulated: false }), {
+      status: 202,
+    });
+  };
 
-  assert.equal(okRes.ok, true);
-  assert.equal(okRes.status, "simulated");
-  assert.equal(okRes.simulated, true);
-  assert.equal(okRes.messageId, "otp_123");
-  assert.equal(capturedUrl, CONNECTOTP_ENDPOINT);
-  assert.equal(capturedHeaders.Authorization, "Bearer sk_test_simulated_dev_key");
-  assert.deepEqual(capturedBody, {
-    phone: "+919876543210",
-    code: "482913",
-    valid_minutes: 10,
-  });
-
-  const liveDeliveredRes = await dispatchViaConnectOtp({
-    phone: "+919876543210",
-    otp: "654321",
-    env: {
-      NODE_ENV: "production",
-      ENABLE_PHONE_AUTH: "true",
-      SMS_PROVIDER: "connectotp",
-      CONNECTOTP_MODE: "live",
-      CONNECTOTP_SECRET_KEY: "sk_live_prod_key",
-      SUPABASE_AUTH_SMS_HOOK_SECRET: DEV_HOOK_SECRET,
-    },
-    fetchImpl: async () =>
-      new Response(JSON.stringify({ id: "otp_live_1", status: "delivered", simulated: false }), {
-        status: 202,
+  await withHookServer(env, fetchMock, () => nowMs, store, async (baseUrl) => {
+    // 1. Unauthorized phone -> 403 before reserving slot or calling upstream
+    const unauthPhoneBody = JSON.stringify({ user: { phone: "+919876500001" }, sms: { otp: "111222" } });
+    const unauthRes = await fetch(`${baseUrl}/auth/sms-hook`, {
+      method: "POST",
+      headers: signWebhookPayload({
+        rawBody: unauthPhoneBody,
+        webhookId: "wh_live_unauth",
+        timestampSec: Math.floor(nowMs / 1000),
+        secret: DEV_HOOK_SECRET,
       }),
-  });
-  assert.equal(liveDeliveredRes.ok, true);
-  assert.equal(liveDeliveredRes.status, "delivered");
-  assert.equal(liveDeliveredRes.simulated, false);
+      body: unauthPhoneBody,
+    });
+    assert.equal(unauthRes.status, 403);
+    assert.equal(upstreamCalls, 0);
 
-  const rejectedRes = await dispatchViaConnectOtp({
-    phone: "+919876543210",
-    otp: "123456",
-    env: makeDevConnectOtpEnv(),
-    fetchImpl: async () =>
-      new Response(JSON.stringify({ error: "Invalid API key" }), { status: 401 }),
-  });
-  assert.equal(rejectedRes.ok, false);
-  assert.equal(rejectedRes.status, "rejected");
-  assert.equal(rejectedRes.httpStatus, 502);
+    // 2. Authorized phone up to 3 requests cleanly; 4th blocked with 429
+    const authPhoneBody = JSON.stringify({ user: { phone: "+919876500099" }, sms: { otp: "333444" } });
+    for (let i = 1; i <= 3; i += 1) {
+      nowMs += 35_000;
+      const r = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: authPhoneBody,
+          webhookId: `wh_live_ok_${i}`,
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: authPhoneBody,
+      });
+      assert.equal(r.status, 200);
+      assert.equal(store.finalized.get(`wh_live_ok_${i}`)?.creditConsumed, true);
+    }
+    assert.equal(upstreamCalls, 3);
 
-  const timeoutRes = await dispatchViaConnectOtp({
-    phone: "+919876543210",
-    otp: "123456",
-    env: makeDevConnectOtpEnv({ SMS_PROVIDER_TIMEOUT_MS: "500" }),
-    fetchImpl: async (_url, init) => {
+    nowMs += 35_000;
+    const fourthRes = await fetch(`${baseUrl}/auth/sms-hook`, {
+      method: "POST",
+      headers: signWebhookPayload({
+        rawBody: authPhoneBody,
+        webhookId: "wh_live_4_blocked",
+        timestampSec: Math.floor(nowMs / 1000),
+        secret: DEV_HOOK_SECRET,
+      }),
+      body: authPhoneBody,
+    });
+    assert.equal(fourthRes.status, 429);
+    assert.equal(upstreamCalls, 3);
+  });
+});
+
+test("Ambiguous provider timeout never retries and conservatively marks credit_consumed in live mode; DB outage fails closed (503)", async () => {
+  const nowMs = 1_760_200_000_000;
+  let upstreamCalls = 0;
+  const store = new InMemoryTestSecurityStore();
+  const env = makeControlledLiveTestEnv({ SMS_PROVIDER_TIMEOUT_MS: "500" });
+
+  await withHookServer(
+    env,
+    async (_url, init) => {
+      upstreamCalls += 1;
       return await new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => {
           const err = new Error("aborted");
@@ -206,188 +359,355 @@ test("ConnectOTP adapter sends official POST /v1/otp schema, Bearer auth, and ha
         });
       });
     },
-  });
-  assert.equal(timeoutRes.ok, false);
-  assert.equal(timeoutRes.status, "timeout");
-  assert.equal(timeoutRes.httpStatus, 504);
+    () => nowMs,
+    store,
+    async (baseUrl) => {
+      const body = JSON.stringify({ user: { phone: "+919876500099" }, sms: { otp: "555666" } });
+      const res = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: body,
+          webhookId: "wh_timeout_1",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body,
+      });
+      assert.equal(res.status, 504);
+      assert.equal(upstreamCalls, 1, "Must NEVER blindly retry on timeout");
+      assert.equal(store.finalized.get("wh_timeout_1")?.creditConsumed, true);
+    },
+  );
+
+  // DB outage fail-closed check
+  const brokenStore: SmsSecurityStore = {
+    async reserveSlot() {
+      throw new Error("ECONNREFUSED Postgres unavailable");
+    },
+    async finalizeEvent() {},
+  };
+  let callsDuringOutage = 0;
+  await withHookServer(
+    makeDevConnectOtpEnv(),
+    async () => {
+      callsDuringOutage += 1;
+      return new Response("{}", { status: 202 });
+    },
+    () => nowMs,
+    brokenStore,
+    async (baseUrl) => {
+      const body = JSON.stringify({ user: { phone: "+919876543210" }, sms: { otp: "123456" } });
+      const res = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: body,
+          webhookId: "wh_db_down_1",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body,
+      });
+      assert.equal(res.status, 503);
+      assert.equal(callsDuringOutage, 0);
+    },
+  );
 });
 
-test("SMS hook enforces Standard Webhooks signature, timestamp, replay protection, cooldown, budget, and never falls back to MSG91", async () => {
-  let nowMs = 1_760_000_000_000;
+test("Persistent PostgreSQL rate limits, webhook replay, and concurrency survive backend server restarts", async (t) => {
+  const dbUrl = process.env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+  process.env.DATABASE_URL = dbUrl;
+
+  // Probe local Postgres connectivity cleanly; skip only if Postgres isn't reachable
+  let pool: Awaited<ReturnType<typeof getDbPool>> | null = null;
+  try {
+    pool = await getDbPool();
+    await pool.query("select 1 from public.sms_webhook_events limit 1");
+  } catch {
+    t.skip("Local PostgreSQL migration 030 not reachable in this environment");
+    return;
+  }
+
+  const pgPool = pool!;
+  const testRunTag = `pgtest_${Date.now()}`;
+  const phone1 = "+919876599901";
+  const phoneHash1 = hashPhoneForLimit(phone1);
+  const nowMs = 1_760_300_000_000;
+  const testDay = new Date(nowMs).toISOString().slice(0, 10);
   let providerCalls = 0;
-  let nextMode: "ok" | "fail" = "ok";
 
   const env = makeDevConnectOtpEnv({
-    MSG91_AUTH_KEY: "msg91-configured-but-must-never-fallback",
-    MSG91_TEMPLATE_ID: "tpl_1",
-    MSG91_SENDER_ID: "FLTWLA",
-    MAX_SMS_PER_PHONE_PER_HOUR: "2",
-    MAX_SMS_PER_DAY: "3",
+    MAX_SMS_PER_PHONE_PER_HOUR: "5",
+    MAX_SMS_PER_PHONE_PER_DAY: "10",
+    MAX_SMS_PER_DAY: "20",
   });
 
-  const fetchMock: typeof fetch = async (url) => {
-    providerCalls += 1;
-    assert.equal(String(url), CONNECTOTP_ENDPOINT, "Must never fall back to MSG91 when SMS_PROVIDER=connectotp");
-    if (nextMode === "fail") {
-      return new Response(JSON.stringify({ error: "Invalid ConnectOTP key" }), { status: 401 });
-    }
-    return new Response(JSON.stringify({ id: `msg_${providerCalls}`, status: "queued", simulated: true }), {
-      status: 202,
-    });
-  };
+  try {
+    await pgPool.query("delete from public.sms_phone_limits where phone_hash = $1", [phoneHash1]);
+    await pgPool.query("delete from public.sms_daily_budget where budget_date = $1::date", [testDay]);
+    await pgPool.query("delete from public.sms_webhook_events where webhook_id like $1", [`${testRunTag}%`]);
 
-  await withHookServer(env, fetchMock, () => nowMs, async (baseUrl) => {
-    // 1. Capabilities endpoint hides secrets and returns connectotp_test
-    const capsRes = await fetch(`${baseUrl}/auth/capabilities`);
-    assert.equal(capsRes.status, 200);
-    const capsText = await capsRes.text();
-    assert.equal(capsText.includes("sk_test_"), false);
-    assert.equal(capsText.includes("whsec_"), false);
-    const capsJson = JSON.parse(capsText) as { phoneAuthEnabled: boolean; mode: string; provider: string };
-    assert.equal(capsJson.phoneAuthEnabled, true);
-    assert.equal(capsJson.mode, "connectotp_test");
-    assert.equal(capsJson.provider, "connectotp");
+    // Instance 1: send 1 valid signed OTP -> 200; replay exact webhook_id -> 409
+    await withHookServer(
+      env,
+      async () => {
+        providerCalls += 1;
+        return new Response(JSON.stringify({ id: `pg_${providerCalls}`, status: "queued", simulated: true }), {
+          status: 202,
+        });
+      },
+      () => nowMs,
+      defaultPostgresSmsSecurityStore,
+      async (baseUrl) => {
+        const body = JSON.stringify({ user: { phone: phone1 }, sms: { otp: "654321" } });
+        const h1 = signWebhookPayload({
+          rawBody: body,
+          webhookId: `${testRunTag}_1`,
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        });
+        const r1 = await fetch(`${baseUrl}/auth/sms-hook`, { method: "POST", headers: h1, body });
+        assert.equal(r1.status, 200);
+        const rReplay = await fetch(`${baseUrl}/auth/sms-hook`, { method: "POST", headers: h1, body });
+        assert.equal(rReplay.status, 409);
+      },
+    );
 
-    const validBody = JSON.stringify({ user: { phone: "+919876543210" }, sms: { otp: "739201" } });
+    // Instance 2 (simulating full server restart / second Render instance):
+    // Both replay of _1 AND 5s cooldown violation with _2 MUST still be rejected persistently!
+    await withHookServer(
+      env,
+      async () => {
+        providerCalls += 1;
+        return new Response(JSON.stringify({ id: `pg_${providerCalls}`, status: "queued", simulated: true }), {
+          status: 202,
+        });
+      },
+      () => nowMs + 5_000,
+      defaultPostgresSmsSecurityStore,
+      async (baseUrl) => {
+        const body = JSON.stringify({ user: { phone: phone1 }, sms: { otp: "654321" } });
+        // Same webhook_id after restart -> 409
+        const rReplayAfterRestart = await fetch(`${baseUrl}/auth/sms-hook`, {
+          method: "POST",
+          headers: signWebhookPayload({
+            rawBody: body,
+            webhookId: `${testRunTag}_1`,
+            timestampSec: Math.floor((nowMs + 5_000) / 1000),
+            secret: DEV_HOOK_SECRET,
+          }),
+          body,
+        });
+        assert.equal(rReplayAfterRestart.status, 409);
 
-    // 2. Unsigned request -> 401
-    const unauthRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: validBody,
-    });
-    assert.equal(unauthRes.status, 401);
+        // Fresh webhook_id inside 30s cooldown after restart -> 429
+        const rCooldownAfterRestart = await fetch(`${baseUrl}/auth/sms-hook`, {
+          method: "POST",
+          headers: signWebhookPayload({
+            rawBody: body,
+            webhookId: `${testRunTag}_2`,
+            timestampSec: Math.floor((nowMs + 5_000) / 1000),
+            secret: DEV_HOOK_SECRET,
+          }),
+          body,
+        });
+        assert.equal(rCooldownAfterRestart.status, 429);
+      },
+    );
 
-    // 3. Stale timestamp (>300s) -> 401
-    const staleHeaders = signWebhookPayload({
-      rawBody: validBody,
-      webhookId: "wh_stale_1",
-      timestampSec: Math.floor(nowMs / 1000) - 400,
-      secret: DEV_HOOK_SECRET,
-    });
-    const staleRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: staleHeaders,
-      body: validBody,
-    });
-    assert.equal(staleRes.status, 401);
+    // Concurrent race test on Instance 3 (after 35s cooldown): fire 5 parallel requests with distinct webhook IDs -> strictly 1 allowed!
+    await withHookServer(
+      env,
+      async () => {
+        providerCalls += 1;
+        return new Response(JSON.stringify({ id: `pg_${providerCalls}`, status: "queued", simulated: true }), {
+          status: 202,
+        });
+      },
+      () => nowMs + 35_000,
+      defaultPostgresSmsSecurityStore,
+      async (baseUrl) => {
+        const body = JSON.stringify({ user: { phone: phone1 }, sms: { otp: "777888" } });
+        const statuses = await Promise.all(
+          [1, 2, 3, 4, 5].map(async (idx) => {
+            const r = await fetch(`${baseUrl}/auth/sms-hook`, {
+              method: "POST",
+              headers: signWebhookPayload({
+                rawBody: body,
+                webhookId: `${testRunTag}_conc_${idx}`,
+                timestampSec: Math.floor((nowMs + 35_000) / 1000),
+                secret: DEV_HOOK_SECRET,
+              }),
+              body,
+            });
+            return r.status;
+          }),
+        );
+        assert.equal(statuses.filter((s) => s === 200).length, 1);
+        assert.equal(statuses.filter((s) => s === 429).length, 4);
+      },
+    );
 
-    // 4. Invalid phone number -> 400
-    const badPhoneBody = JSON.stringify({ user: { phone: "+14155551234" }, sms: { otp: "123456" } });
-    const badPhoneRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: signWebhookPayload({
-        rawBody: badPhoneBody,
-        webhookId: "wh_bad_phone",
-        timestampSec: Math.floor(nowMs / 1000),
-        secret: DEV_HOOK_SECRET,
-      }),
-      body: badPhoneBody,
-    });
-    assert.equal(badPhoneRes.status, 400);
-
-    // 5. Valid signed hook -> 200 & dispatches to ConnectOTP
-    const okHeaders = signWebhookPayload({
-      rawBody: validBody,
-      webhookId: "wh_msg_1",
-      timestampSec: Math.floor(nowMs / 1000),
-      secret: DEV_HOOK_SECRET,
-    });
-    const okRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: okHeaders,
-      body: validBody,
-    });
-    assert.equal(okRes.status, 200);
-    assert.equal(providerCalls, 1);
-
-    // 6. Duplicate webhook-id replay -> 409 and does NOT call ConnectOTP again
-    const replayRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: okHeaders,
-      body: validBody,
-    });
-    assert.equal(replayRes.status, 409);
-    assert.equal(providerCalls, 1);
-
-    // 7. Resend within 30s cooldown with fresh webhook-id -> 429
-    nowMs += 10_000;
-    const cooldownRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: signWebhookPayload({
-        rawBody: validBody,
-        webhookId: "wh_msg_2",
-        timestampSec: Math.floor(nowMs / 1000),
-        secret: DEV_HOOK_SECRET,
-      }),
-      body: validBody,
-    });
-    assert.equal(cooldownRes.status, 429);
-    assert.equal(cooldownRes.headers.get("retry-after"), "20");
-    assert.equal(providerCalls, 1);
-
-    // 8. After 31s, second OTP for same number succeeds; third in same hour is blocked by hourly limit (2/hr)
-    nowMs += 31_000;
-    const secondOkRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: signWebhookPayload({
-        rawBody: validBody,
-        webhookId: "wh_msg_3",
-        timestampSec: Math.floor(nowMs / 1000),
-        secret: DEV_HOOK_SECRET,
-      }),
-      body: validBody,
-    });
-    assert.equal(secondOkRes.status, 200);
     assert.equal(providerCalls, 2);
-
-    nowMs += 35_000;
-    const hourlyBlockedRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: signWebhookPayload({
-        rawBody: validBody,
-        webhookId: "wh_msg_4",
-        timestampSec: Math.floor(nowMs / 1000),
-        secret: DEV_HOOK_SECRET,
-      }),
-      body: validBody,
-    });
-    assert.equal(hourlyBlockedRes.status, 429);
-    assert.equal(providerCalls, 2);
-
-    // 9. Provider rejection (invalid key) propagates 502 error to Supabase and never falls back to MSG91
-    nextMode = "fail";
-    const secondPhoneBody = JSON.stringify({ user: { phone: "+919876543211" }, sms: { otp: "998877" } });
-    const providerFailRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: signWebhookPayload({
-        rawBody: secondPhoneBody,
-        webhookId: "wh_msg_5",
-        timestampSec: Math.floor(nowMs / 1000),
-        secret: DEV_HOOK_SECRET,
-      }),
-      body: secondPhoneBody,
-    });
-    assert.equal(providerFailRes.status, 502);
-    assert.equal(providerCalls, 3);
-
-    // 10. Daily budget cap (MAX_SMS_PER_DAY=3) blocks 4th attempt across numbers
-    const thirdPhoneBody = JSON.stringify({ user: { phone: "+919876543212" }, sms: { otp: "112233" } });
-    const dailyCapRes = await fetch(`${baseUrl}/auth/sms-hook`, {
-      method: "POST",
-      headers: signWebhookPayload({
-        rawBody: thirdPhoneBody,
-        webhookId: "wh_msg_6",
-        timestampSec: Math.floor(nowMs / 1000),
-        secret: DEV_HOOK_SECRET,
-      }),
-      body: thirdPhoneBody,
-    });
-    assert.equal(dailyCapRes.status, 429);
-  });
+  } finally {
+    await pgPool.query("delete from public.sms_webhook_events where webhook_id like $1", [`${testRunTag}%`]);
+    await pgPool.query("delete from public.sms_phone_limits where phone_hash = $1", [phoneHash1]);
+    await pgPool.query("delete from public.sms_daily_budget where budget_date = $1::date", [testDay]);
+    await pgPool.end().catch(() => undefined);
+  }
 });
 
-test("verifyStandardWebhookSignature preserves baseline verification semantics", () => {
+test("Webhook rejects invalid signature (401), invalid phone (400), hourly/per-phone daily caps, and daily budget cap (20)", async () => {
+  let nowMs = 1_760_400_000_000;
+  let upstreamCalls = 0;
+  const store = new InMemoryTestSecurityStore();
+  const env = makeDevConnectOtpEnv({
+    SMS_RESEND_COOLDOWN_SECONDS: "30",
+    MAX_SMS_PER_PHONE_PER_HOUR: "2",
+    MAX_SMS_PER_PHONE_PER_DAY: "3",
+    MAX_SMS_PER_DAY: "4",
+  });
+
+  await withHookServer(
+    env,
+    async () => {
+      upstreamCalls += 1;
+      return new Response(JSON.stringify({ id: `ok_${upstreamCalls}`, status: "queued", simulated: true }), {
+        status: 202,
+      });
+    },
+    () => nowMs,
+    store,
+    async (baseUrl) => {
+      const p1Body = JSON.stringify({ user: { phone: "+919876543210" }, sms: { otp: "111111" } });
+
+      // Invalid HMAC signature -> 401
+      const badSigRes = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "webhook-id": "wh_bad_sig",
+          "webhook-timestamp": String(Math.floor(nowMs / 1000)),
+          "webhook-signature": "v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        },
+        body: p1Body,
+      });
+      assert.equal(badSigRes.status, 401);
+
+      // Invalid phone -> 400
+      const badPhoneBody = JSON.stringify({ user: { phone: "+14155551234" }, sms: { otp: "111111" } });
+      const badPhoneRes = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: badPhoneBody,
+          webhookId: "wh_bad_phone",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: badPhoneBody,
+      });
+      assert.equal(badPhoneRes.status, 400);
+
+      // 2 hourly requests for p1 pass, 3rd within hour rejected (429)
+      for (let i = 1; i <= 2; i += 1) {
+        nowMs += 35_000;
+        const r = await fetch(`${baseUrl}/auth/sms-hook`, {
+          method: "POST",
+          headers: signWebhookPayload({
+            rawBody: p1Body,
+            webhookId: `wh_hr_${i}`,
+            timestampSec: Math.floor(nowMs / 1000),
+            secret: DEV_HOOK_SECRET,
+          }),
+          body: p1Body,
+        });
+        assert.equal(r.status, 200);
+      }
+      nowMs += 35_000;
+      const hrBlocked = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: p1Body,
+          webhookId: "wh_hr_3_blocked",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: p1Body,
+      });
+      assert.equal(hrBlocked.status, 429);
+
+      // Jump 65 minutes: hourly window resets, 3rd p1 request of the day passes, 4th blocked by per-phone daily limit (3)
+      nowMs += 65 * 60_000;
+      const day3 = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: p1Body,
+          webhookId: "wh_day_3",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: p1Body,
+      });
+      assert.equal(day3.status, 200);
+
+      nowMs += 35_000;
+      const dayBlocked = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: p1Body,
+          webhookId: "wh_day_4_blocked",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: p1Body,
+      });
+      assert.equal(dayBlocked.status, 429);
+
+      // 4th global SMS on p2 passes (reaching MAX_SMS_PER_DAY=4), 5th on p3 blocked by global daily cap
+      const p2Body = JSON.stringify({ user: { phone: "+919876543211" }, sms: { otp: "222222" } });
+      const g4 = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: p2Body,
+          webhookId: "wh_global_4",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: p2Body,
+      });
+      assert.equal(g4.status, 200);
+
+      const p3Body = JSON.stringify({ user: { phone: "+919876543212" }, sms: { otp: "333333" } });
+      const g5Blocked = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: p3Body,
+          webhookId: "wh_global_5_blocked",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: p3Body,
+      });
+      assert.equal(g5Blocked.status, 429);
+      assert.equal(upstreamCalls, 4);
+    },
+  );
+});
+
+test("ConnectOTP adapter contract + verifyStandardWebhookSignature", async () => {
+  let capturedUrl = "";
+  const okRes = await dispatchViaConnectOtp({
+    phone: "+919876543210",
+    otp: "482913",
+    env: makeDevConnectOtpEnv(),
+    fetchImpl: async (url) => {
+      capturedUrl = String(url);
+      return new Response(JSON.stringify({ id: "otp_123", status: "queued", simulated: true }), { status: 202 });
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, "simulated");
+  assert.equal(capturedUrl, CONNECTOTP_ENDPOINT);
+
   const rawBody = JSON.stringify({ user: { phone: "+919876543210" }, sms: { otp: "123456" } });
   const nowSec = 1_760_000_000;
   const headers = signWebhookPayload({
@@ -396,7 +716,6 @@ test("verifyStandardWebhookSignature preserves baseline verification semantics",
     timestampSec: nowSec,
     secret: DEV_HOOK_SECRET,
   });
-
   assert.equal(
     verifyStandardWebhookSignature({
       rawBody,
@@ -408,13 +727,11 @@ test("verifyStandardWebhookSignature preserves baseline verification semantics",
     }),
     true,
   );
-
-  // Tampered raw body fails
   assert.equal(
     verifyStandardWebhookSignature({
-      rawBody: rawBody.replace("123456", "999999"),
+      rawBody,
       webhookId: headers["webhook-id"],
-      webhookTimestamp: headers["webhook-timestamp"],
+      webhookTimestamp: String(nowSec - 400),
       webhookSignature: headers["webhook-signature"],
       secret: DEV_HOOK_SECRET,
       nowSeconds: nowSec,

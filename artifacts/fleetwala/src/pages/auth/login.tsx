@@ -332,7 +332,9 @@ export function LoginPage() {
                   </Link>
                 </div>
                 <p className="text-center text-[11px] text-muted-foreground">
-                  Phone OTP via MSG91 is disabled pre-launch; sign in safely with Google, GitHub, or email.
+                  {caps?.phoneAuthEnabled
+                    ? 'Enter your mobile number to receive a verification code, or use Google, GitHub, or email.'
+                    : 'Sign in safely with Google, GitHub, or email.'}
                 </p>
               </div>
             </div>

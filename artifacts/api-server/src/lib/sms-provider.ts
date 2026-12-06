@@ -31,6 +31,7 @@ export type FetchLike = typeof fetch;
 export const CONNECTOTP_ENDPOINT = "https://api.connectotp.com/v1/otp";
 export const DEFAULT_CONNECTOTP_VALID_MINUTES = 10;
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 8000;
+const SINGLE_INDIAN_E164_RX = /^\+91[6-9]\d{9}$/;
 
 export function isConnectOtpTestKey(secretKey?: string | null): boolean {
   return Boolean(secretKey && secretKey.trim().startsWith("sk_test_"));
@@ -62,7 +63,7 @@ export function resolveSelectedSmsProvider(env: NodeJS.ProcessEnv = process.env)
 
 export function validateConnectOtpKeyForEnv(
   env: NodeJS.ProcessEnv = process.env,
-): { ok: true; mode: "test" | "live"; key: string } | { ok: false; reason: string } {
+): { ok: true; mode: "test" | "live" | "live_test"; key: string; allowedPhone?: string } | { ok: false; reason: string } {
   const key = env.CONNECTOTP_SECRET_KEY?.trim() || "";
   if (!key) {
     return { ok: false, reason: "CONNECTOTP_SECRET_KEY is not configured" };
@@ -71,6 +72,7 @@ export function validateConnectOtpKeyForEnv(
   const isProd = env.NODE_ENV === "production";
   const isTestKey = isConnectOtpTestKey(key);
   const isLiveKey = isConnectOtpLiveKey(key);
+  const configuredMode = env.CONNECTOTP_MODE?.trim().toLowerCase();
 
   if (!isTestKey && !isLiveKey) {
     return { ok: false, reason: "CONNECTOTP_SECRET_KEY must start with sk_test_ or sk_live_" };
@@ -83,22 +85,48 @@ export function validateConnectOtpKeyForEnv(
     if (isHostedSupabaseUrl(env.SUPABASE_URL)) {
       return { ok: false, reason: "ConnectOTP sk_test_ keys cannot be used with hosted Supabase" };
     }
-    if (env.ALLOW_SIMULATED_SMS_TEST_MODE !== "true" && env.CONNECTOTP_MODE?.trim().toLowerCase() !== "test") {
+    if (configuredMode === "live" || configuredMode === "live_test") {
+      return { ok: false, reason: `CONNECTOTP_MODE=${configuredMode} cannot be used with an sk_test_ key` };
+    }
+    if (env.ALLOW_SIMULATED_SMS_TEST_MODE !== "true" && configuredMode !== "test") {
       return { ok: false, reason: "Simulated ConnectOTP test mode requires explicit test-mode opt-in" };
     }
     return { ok: true, mode: "test", key };
   }
 
   // Live key (sk_live_...)
-  if (!isProd && env.ALLOW_LIVE_SMS_IN_DEV !== "true") {
-    return {
-      ok: false,
-      reason: "ConnectOTP sk_live_ keys are blocked outside production to protect trial credits",
-    };
-  }
-  if (env.CONNECTOTP_MODE?.trim().toLowerCase() === "test") {
+  if (configuredMode === "test") {
     return { ok: false, reason: "CONNECTOTP_MODE=test cannot be combined with an sk_live_ key" };
   }
+
+  if (configuredMode === "live_test" || env.ENABLE_CONTROLLED_LIVE_SMS_TEST === "true") {
+    if (isProd) {
+      return { ok: false, reason: "Controlled local live SMS testing mode cannot operate in production" };
+    }
+    if (isHostedSupabaseUrl(env.SUPABASE_URL)) {
+      return { ok: false, reason: "Controlled local live SMS testing mode can only run against local Supabase" };
+    }
+    if (env.ENABLE_CONTROLLED_LIVE_SMS_TEST !== "true" || configuredMode !== "live_test") {
+      return { ok: false, reason: "Controlled live SMS testing requires both CONNECTOTP_MODE=live_test and ENABLE_CONTROLLED_LIVE_SMS_TEST=true" };
+    }
+    const allowedPhone = env.LIVE_SMS_TEST_ALLOWED_PHONE?.trim() || "";
+    if (!SINGLE_INDIAN_E164_RX.test(allowedPhone)) {
+      return { ok: false, reason: "Controlled live SMS testing requires exactly one valid E.164 LIVE_SMS_TEST_ALLOWED_PHONE (+91...)" };
+    }
+    return { ok: true, mode: "live_test", key, allowedPhone };
+  }
+
+  if (!isProd) {
+    return {
+      ok: false,
+      reason: "ConnectOTP sk_live_ keys are blocked in local development unless explicitly authorized via controlled live_test mode",
+    };
+  }
+
+  if (env.ALLOW_SIMULATED_SMS_TEST_MODE === "true") {
+    return { ok: false, reason: "ALLOW_SIMULATED_SMS_TEST_MODE must be false in production live mode" };
+  }
+
   return { ok: true, mode: "live", key };
 }
 

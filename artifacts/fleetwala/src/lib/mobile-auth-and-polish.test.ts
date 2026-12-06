@@ -51,12 +51,17 @@ test('Employer header removes duplicate Post a Job button beside logo', () => {
   assert.equal(shellSource.includes('user?.phone'), false);
 });
 
-test('Auth and legal pages contain strictly delivery-only role copy', () => {
+test('Auth and legal pages contain strictly delivery-only role copy and zero MSG91 UI references', () => {
   const signupSource = fs.readFileSync(path.join(SRC_ROOT, 'pages', 'auth', 'signup.tsx'), 'utf8');
+  const loginSource = fs.readFileSync(path.join(SRC_ROOT, 'pages', 'auth', 'login.tsx'), 'utf8');
+  const publicSource = fs.readFileSync(path.join(SRC_ROOT, 'pages', 'public.tsx'), 'utf8');
   const legalSource = fs.readFileSync(path.join(SRC_ROOT, 'pages', 'legal.tsx'), 'utf8');
 
   assert.equal(/Picker,\s*Packer/i.test(signupSource), false);
   assert.equal(/warehouse associates|warehouse staff|hub personnel/i.test(legalSource), false);
+  assert.equal(/MSG91/i.test(loginSource), false);
+  assert.equal(/MSG91/i.test(signupSource), false);
+  assert.equal(/MSG91/i.test(publicSource), false);
 });
 
 test('i18n dictionary includes EN and HI keys for mobile OTP authentication', () => {
