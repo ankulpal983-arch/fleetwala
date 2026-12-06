@@ -10,7 +10,7 @@ import { Shell } from '@/components/shell';
 import { I18nProvider } from '@/lib/i18n';
 import { PilotProvider } from '@/lib/store';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
-import { gate } from '@/lib/supabase';
+import { gate, releaseMisconfigured } from '@/lib/supabase';
 
 import { ProtectedAdminRoute, ProtectedEmployerRoute, ProtectedWorkerRoute } from '@/components/route-guards';
 import { FindJobs, JobDetail, SavedJobs, WorkerHome } from '@/pages/worker-jobs';
@@ -50,6 +50,7 @@ const HelpPage = lazy(() => import('@/pages/legal').then((m) => ({ default: m.He
 const LoginPage = lazy(() => import('@/pages/auth/login').then((m) => ({ default: m.LoginPage })));
 const SignupPage = lazy(() => import('@/pages/auth/signup').then((m) => ({ default: m.SignupPage })));
 const VerifyEmailPage = lazy(() => import('@/pages/auth/verify-email').then((m) => ({ default: m.VerifyEmailPage })));
+const VerifyMobilePage = lazy(() => import('@/pages/auth/verify-mobile').then((m) => ({ default: m.VerifyMobilePage })));
 const ForgotPasswordPage = lazy(() => import('@/pages/auth/forgot-password').then((m) => ({ default: m.ForgotPasswordPage })));
 const ResetPasswordPage = lazy(() => import('@/pages/auth/reset-password').then((m) => ({ default: m.ResetPasswordPage })));
 const AuthCallbackPage = lazy(() => import('@/pages/auth/callback').then((m) => ({ default: m.AuthCallbackPage })));
@@ -82,6 +83,7 @@ function isPublic(loc: string) {
     loc === '/login' ||
     loc === '/signup' ||
     loc === '/verify-email' ||
+    loc === '/verify-mobile' ||
     loc === '/forgot-password' ||
     loc === '/reset-password' ||
     loc === '/auth/callback' ||
@@ -142,7 +144,7 @@ function Router() {
       '/admin/employers': 'Employer verification', '/admin/reports': 'Safety reports',
       '/admin/audit': 'Audit log', '/admin/support': 'Support queue',
       '/welcome': 'Delivery-only hiring platform', '/login': 'Sign in', '/signup': 'Create account',
-      '/verify-email': 'Verify your email', '/forgot-password': 'Reset password',
+      '/verify-email': 'Verify your email', '/verify-mobile': 'Verify your mobile number', '/forgot-password': 'Reset password',
       '/reset-password': 'Set new password', '/auth/callback': 'Signing in',
       '/onboarding/worker': 'Worker setup', '/onboarding/employer': 'Employer setup',
       '/terms': 'Terms of service', '/privacy': 'Privacy policy',
@@ -168,6 +170,7 @@ function Router() {
             <Route path="/login" component={LoginPage} />
             <Route path="/signup" component={SignupPage} />
             <Route path="/verify-email" component={VerifyEmailPage} />
+            <Route path="/verify-mobile" component={VerifyMobilePage} />
             <Route path="/forgot-password" component={ForgotPasswordPage} />
             <Route path="/reset-password" component={ResetPasswordPage} />
             <Route path="/auth/callback" component={AuthCallbackPage} />
@@ -187,7 +190,7 @@ function Router() {
     );
   }
 
-  if (gate.blocked) return <LiveSetup />;
+  if (gate.blocked || releaseMisconfigured) return <LiveSetup />;
 
   return (
     <Shell>

@@ -13,10 +13,10 @@ import { LanguageSwitch, PilotChip, Wordmark } from '@/components/shell';
 import { cn } from '@/lib/utils';
 import { EXPERIENCE } from '@/lib/fixtures';
 import { ALL_CITIES, getLocalitiesForCity, getStateForCity } from '@/lib/locations';
-import { findNearestSupportedCity } from '@/lib/rules';
+import { findNearestSupportedCity, sanitizeNextPath } from '@/lib/rules';
 import { DELIVERY_CATEGORIES, DELIVERY_MODES, EMPLOYMENT_TYPES } from '@/lib/taxonomy';
 import { useI18n } from '@/lib/i18n';
-import { useSession } from '@/lib/supabase';
+import { liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import { getLiveWorkerProfile, saveLiveWorkerProfileV2 } from '@/lib/repo';
 import { useToast } from '@/hooks/use-toast';
@@ -39,9 +39,19 @@ const SHIFTS = ['Morning (6 AM – 2 PM)', 'Day (9 AM – 6 PM)', 'Evening (2 PM
 export function WorkerOnboardingPage() {
   const [, navigate] = useLocation();
   const { session, user } = useSession();
-  const { refreshRole } = useAuth();
+  const { ready, roleStatus, refreshRole } = useAuth();
   const { lang, setLang } = useI18n();
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (liveMode && ready && session && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+      const nextParam = typeof window !== 'undefined'
+        ? sanitizeNextPath(new URLSearchParams(window.location.search).get('next'))
+        : null;
+      const target = nextParam ? `/onboarding/worker?next=${encodeURIComponent(nextParam)}` : '/onboarding/worker';
+      navigate(`/verify-mobile?next=${encodeURIComponent(target)}`);
+    }
+  }, [ready, session, roleStatus.isAdmin, roleStatus.phoneVerified, navigate]);
 
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -249,7 +259,10 @@ export function WorkerOnboardingPage() {
       }
       await refreshRole();
       toast({ title: 'Worker profile ready', description: 'Showing matched delivery jobs near your hub.' });
-      navigate('/');
+      const nextDest = typeof window !== 'undefined'
+        ? sanitizeNextPath(new URLSearchParams(window.location.search).get('next'))
+        : null;
+      navigate(nextDest ?? '/');
     } catch {
       setErrorMsg('Unexpected error saving profile.');
     } finally {
@@ -363,15 +376,17 @@ export function WorkerOnboardingPage() {
 
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
-                      <Label htmlFor="worker-phone-opt" className="text-xs font-medium">Mobile Number (Optional, stays private)</Label>
-                      <Input
-                        id="worker-phone-opt"
-                        type="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="10-digit mobile (optional)"
-                        className="h-10 text-sm"
-                      />
+                      <Label className="text-xs font-medium">Verified Mobile Number</Label>
+                      <div className="flex h-10 items-center justify-between rounded-md border bg-muted/30 px-3 text-xs">
+                        {roleStatus.phoneVerified ? (
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-signal">
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            {roleStatus.verifiedPhoneMasked || 'Verified via OTP'}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">Required via SMS OTP before applying</span>
+                        )}
+                      </div>
                     </div>
                     <div className="space-y-1.5">
                       <Label htmlFor="worker-lang" className="text-xs font-medium">Preferred Language</Label>

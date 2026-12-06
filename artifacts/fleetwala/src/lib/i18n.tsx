@@ -210,6 +210,13 @@ const DICT = {
     linkMobileDesc: 'Link your 10-digit Indian mobile number via SMS OTP for direct interview alerts.',
     mobileVerifiedBadge: 'Verified via OTP',
     linkMobileCta: 'Verify & Link Mobile',
+    verifyMobileHeading: 'Verify your mobile number',
+    verifyMobileChangeHeading: 'Change verified mobile number',
+    verifyMobileSubtitle: 'A verified +91 Indian mobile number is required before applying to jobs, enabling recruiter discovery, accepting invitations, or posting delivery jobs.',
+    verifyMobileActionBannerTitle: 'Mobile verification required to continue',
+    verifyMobileActionCta: 'Verify Mobile Number',
+    changeMobileCta: 'Change number',
+    verifiedMobileConflict: 'This mobile number is already linked to another FleetWala account. Sign in directly with that mobile number or verify a different number. Existing accounts are never merged automatically.',
   },
   hi: {
     navHome: 'होम',
@@ -410,6 +417,13 @@ const DICT = {
     linkMobileDesc: 'सीधे इंटरव्यू अलर्ट के लिए SMS OTP से अपना 10 अंकों का मोबाइल नंबर लिंक करें।',
     mobileVerifiedBadge: 'OTP से सत्यापित',
     linkMobileCta: 'मोबाइल सत्यापित और लिंक करें',
+    verifyMobileHeading: 'अपना मोबाइल नंबर वेरिफाई करें',
+    verifyMobileChangeHeading: 'वेरिफाइड मोबाइल नंबर बदलें',
+    verifyMobileSubtitle: 'जॉब के लिए आवेदन करने, रिक्रूटर डिस्कवरी चालू करने, निमंत्रण स्वीकार करने या डिलीवरी जॉब पोस्ट करने से पहले +91 भारतीय मोबाइल नंबर वेरिफाई करना अनिवार्य है।',
+    verifyMobileActionBannerTitle: 'आगे बढ़ने के लिए मोबाइल वेरिफिकेशन ज़रूरी है',
+    verifyMobileActionCta: 'मोबाइल नंबर वेरिफाई करें',
+    changeMobileCta: 'नंबर बदलें',
+    verifiedMobileConflict: 'यह मोबाइल नंबर पहले से दूसरे FleetWala अकाउंट से जुड़ा है। कृपया उस मोबाइल नंबर से सीधे साइन इन करें या दूसरा नंबर वेरिफाई करें। मौजूदा खाते कभी अपने-आप मर्ज नहीं किए जाते।',
   },
 } as const;
 

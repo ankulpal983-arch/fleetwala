@@ -60,6 +60,15 @@ export const liveRequested = rawLive === 'true';
 export const liveMode = liveRequested && supabaseConfigured;
 /** Live portal data gate: fail-closed if requested without credentials. */
 export const gate = liveGate({ enableFlag: liveRequested, supabaseConfigured });
+/** Release safety gate: production builds must never fall back silently to non-live mode. */
+const isProdBuild = (() => {
+  try {
+    return Boolean(typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.PROD);
+  } catch {
+    return false;
+  }
+})();
+export const releaseMisconfigured = isProdBuild && (!liveRequested || !supabaseConfigured);
 
 let client: SupabaseClient | null = null;
 export function getSupabase(): SupabaseClient | null {
@@ -152,7 +161,15 @@ export function formatAuthError(error: { code?: string; message: string; status?
   }
 
   if (code === 'phone_exists' || lowerMsg.includes('phone number already')) {
-    return 'This mobile number is already linked to another FleetWala account.';
+    return 'This mobile number is already linked to another FleetWala account. Sign in with that mobile number directly or verify a different number. Existing accounts are never merged automatically.';
+  }
+
+  if (lowerMsg.includes('verified indian mobile number required')) {
+    return 'Please verify your 10-digit Indian mobile number via SMS OTP before performing this hiring action.';
+  }
+
+  if (lowerMsg.includes('pre-production access is currently restricted')) {
+    return 'Pre-production access is currently restricted to approved reviewers.';
   }
 
   // User already exists

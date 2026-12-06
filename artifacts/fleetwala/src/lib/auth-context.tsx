@@ -24,6 +24,9 @@ const defaultRoleStatus: UserRoleStatus = {
   isAdmin: false,
   isEmployer: false,
   isWorker: false,
+  phoneVerified: false,
+  verifiedPhoneMasked: null,
+  preproductionAuthorized: true,
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

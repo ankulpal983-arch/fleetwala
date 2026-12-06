@@ -53,18 +53,14 @@ export function AdminAccessDenied() {
 }
 
 function useAdminAccess() {
-  const { session } = useSession();
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    if (session) {
-      checkIsLiveAdmin().then(setIsAdmin);
-    } else {
-      setIsAdmin(false);
-    }
-  }, [session]);
-
-  return { isAdmin, isLive: Boolean(session) };
+  const { ready, session, roleStatus } = useAuth();
+  if (!ready) {
+    return { isAdmin: null as boolean | null, isLive: true };
+  }
+  return {
+    isAdmin: Boolean(session && roleStatus.isAdmin),
+    isLive: Boolean(session),
+  };
 }
 
 function AdminNote() {

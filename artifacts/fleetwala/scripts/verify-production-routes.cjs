@@ -13,6 +13,7 @@ const PUBLIC_ROUTES = [
   '/login',
   '/signup',
   '/verify-email?email=test%40fleetwala.app',
+  '/verify-mobile',
   '/forgot-password',
   '/reset-password',
   '/auth/callback?code=pkce_test_code',

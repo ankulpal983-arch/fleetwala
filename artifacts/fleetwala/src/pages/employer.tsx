@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -24,7 +24,9 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { EmptyState, Monogram, PageHeader, Stat, StatusPill } from '@/components/common';
-import { EXPERIENCE, PILOT_EMPLOYER_ID, SHIFTS, VEHICLES } from '@/lib/fixtures';
+import { EXPERIENCE, SHIFTS, VEHICLES } from '@/lib/fixtures';
+
+const LOCAL_WORKSPACE_ID = 'employer-workspace';
 import { ALL_CITIES, getLocalitiesForCity, getStateForCity, locationMatchesQuery } from '@/lib/locations';
 import {
   DELIVERY_CATEGORIES, DELIVERY_MODES, EMPLOYER_BUSINESS_KINDS, EMPLOYMENT_TYPES,
@@ -47,7 +49,7 @@ import {
   createLiveApplicationInvitation, createLiveCandidateInvitation, createLiveJobDraft,
   discoverLiveCandidates, getLiveConversations, getLiveEmployerApplicants,
   getLiveEmployerInterviews, getLiveEmployerJobs, getLiveEmployerOrg,
-  getLiveNotifications, markAllLiveNotificationsRead, markLiveNotificationRead,
+  getLiveNotifications, isVerifiedMobileRequiredError, markAllLiveNotificationsRead, markLiveNotificationRead,
   scheduleLiveInterview, sendLiveMessage, setLiveApplicationStatus, submitLiveJobDraft,
   updateLiveEmployerJobState, updateLiveInterviewOutcome, updateLiveJobDraft,
   type LiveApplicant,
@@ -99,7 +101,7 @@ function useEmployer() {
     refreshLive();
   }, [session?.user?.id]);
 
-  if (liveMode && session) {
+  if (liveMode) {
     const orgName = liveOrg?.legal_name || roleStatus?.employerOrg?.legal_name || 'My Organization';
     const rawState = liveOrg?.verification_state;
     const orgStatus: EmployerStatus =
@@ -128,10 +130,10 @@ function useEmployer() {
     };
   }
 
-  const jobs = p.state.jobs.filter((j) => j.employer_id === PILOT_EMPLOYER_ID);
+  const jobs = p.state.jobs.filter((j) => j.employer_id === LOCAL_WORKSPACE_ID);
   const jobIds = new Set(jobs.map((j) => j.id));
   const apps = p.state.applications.filter((a) => jobIds.has(a.job_id));
-  const employer = p.state.employers.find((e) => e.id === PILOT_EMPLOYER_ID);
+  const employer = p.state.employers.find((e) => e.id === LOCAL_WORKSPACE_ID);
   return {
     ...p,
     jobs,
@@ -163,12 +165,36 @@ function OrgRequiredBanner() {
   );
 }
 
+function RecruiterMobileRequiredBanner({ returnPath }: { returnPath: string }) {
+  return (
+    <div className="mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs" role="alert" data-testid="banner-employer-verify-mobile">
+      <div className="flex items-start gap-2.5">
+        <AlertCircle className="h-4 w-4 shrink-0 text-amber-800 mt-0.5" />
+        <div>
+          <p className="font-semibold text-sm text-foreground">Recruiter mobile verification required</p>
+          <p className="mt-0.5 text-muted-foreground">
+            Verify a +91 Indian mobile number via SMS OTP before submitting jobs, scheduling interviews, or inviting candidates. Existing jobs and applicant history remain accessible.
+          </p>
+        </div>
+      </div>
+      <Link
+        href={`/verify-mobile?next=${encodeURIComponent(returnPath)}`}
+        className="inline-flex h-8 shrink-0 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground hover:bg-primary/90"
+        data-testid="link-employer-verify-mobile"
+      >
+        Verify Mobile Number
+      </Link>
+    </div>
+  );
+}
+
 export function EmployerOverview() {
   const { jobs, apps, interviews, employer, liveOrg, orgName, isLive, loading } = useEmployer();
   const { user, roleStatus } = useAuth();
   const { lang } = useI18n();
   const identity = resolveAccountIdentity({ user, roleStatus, lang });
   const [dateRange, setDateRange] = useState<'today' | '7d' | '30d' | 'all'>('30d');
+  const recruiterMobileMissing = isLive && Boolean(user) && !roleStatus.isAdmin && !roleStatus.phoneVerified;
 
   const filteredApps = useMemo(() => {
     if (dateRange === 'all') return apps;
@@ -191,6 +217,7 @@ export function EmployerOverview() {
   return (
     <div className="space-y-6">
       {isLive && !loading && !liveOrg && <OrgRequiredBanner />}
+      {recruiterMobileMissing && <RecruiterMobileRequiredBanner returnPath="/employer" />}
 
       <PageHeader
         eyebrow={`${orgName} · Employer`}
@@ -411,6 +438,8 @@ function JobDialog({
 }) {
   const { actions } = usePilot();
   const { session } = useSession();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
   const [step, setStep] = useState(1);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
@@ -517,8 +546,23 @@ function JobDialog({
           activeJobId = res.data.jobId;
         }
         if (submit) {
+          if (!roleStatus.isAdmin && !roleStatus.phoneVerified) {
+            toast({
+              title: 'Draft saved — mobile verification required to submit',
+              description: 'Verify your +91 recruiter mobile number via SMS OTP to submit delivery jobs for review.',
+              variant: 'destructive',
+            });
+            onOpenChange(false);
+            onSuccess?.();
+            navigate('/verify-mobile?next=%2Femployer%2Fjobs');
+            return;
+          }
           const sub = await submitLiveJobDraft(activeJobId);
           if (!sub.ok) {
+            if (isVerifiedMobileRequiredError(sub.error)) {
+              onOpenChange(false);
+              navigate('/verify-mobile?next=%2Femployer%2Fjobs');
+            }
             toast({ title: 'Saved draft, submission note', description: sub.error, variant: 'destructive' });
             return;
           }
@@ -535,7 +579,7 @@ function JobDialog({
       return;
     }
 
-    const id = actions.saveJob(input, PILOT_EMPLOYER_ID, orgName || job?.company || 'My Organization', job?.id);
+    const id = actions.saveJob(input, LOCAL_WORKSPACE_ID, orgName || job?.company || 'My Organization', job?.id);
     if (submit) actions.setJobStatus(id, 'pending', orgName || 'Employer');
     toast({ title: submit ? 'Submitted for review' : 'Draft saved', description: v.title });
     onOpenChange(false);
@@ -891,7 +935,10 @@ const JOB_STATUS_TABS: (JobStatus | 'all' | 'flagged')[] = ['all', 'draft', 'pen
 
 export function EmployerJobs() {
   const { jobs, apps, actions, liveOrg, orgName, isLive, loading, refreshLive } = useEmployer();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
+  const recruiterMobileMissing = isLive && !roleStatus.isAdmin && !roleStatus.phoneVerified;
   const [filter, setFilter] = useState<JobStatus | 'all' | 'flagged'>('all');
   const [editing, setEditing] = useState<Job | undefined>();
   const [open, setOpen] = useState(false);
@@ -918,11 +965,19 @@ export function EmployerJobs() {
 
   const act = async (j: Job, s: JobStatus, msg: string) => {
     if (isLive) {
+      if ((s === 'pending' || s === 'approved') && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+        toast({ title: 'Recruiter mobile verification required', description: 'Verify your +91 mobile number before submitting or resuming jobs.' });
+        navigate('/verify-mobile?next=%2Femployer%2Fjobs');
+        return;
+      }
       const res =
         s === 'pending'
           ? await submitLiveJobDraft(j.id)
           : await updateLiveEmployerJobState(j.id, s === 'paused' ? 'pause' : s === 'approved' ? 'resume' : 'close');
       if (!res.ok) {
+        if (isVerifiedMobileRequiredError(res.error)) {
+          navigate('/verify-mobile?next=%2Femployer%2Fjobs');
+        }
         toast({ title: 'Action failed', description: res.error, variant: 'destructive' });
         return;
       }
@@ -937,6 +992,7 @@ export function EmployerJobs() {
   return (
     <div>
       {isLive && !loading && !liveOrg && <OrgRequiredBanner />}
+      {recruiterMobileMissing && <RecruiterMobileRequiredBanner returnPath="/employer/jobs" />}
       <PageHeader
         eyebrow={orgName}
         title="Delivery Jobs"
@@ -1062,7 +1118,10 @@ const NOTES_STORAGE_KEY = 'fleetwala.v2.recruiter_notes';
 
 export function EmployerApplicants() {
   const { state, jobs, apps, actions, orgName, isLive, refreshLive } = useEmployer();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
+  const recruiterMobileMissing = isLive && !roleStatus.isAdmin && !roleStatus.phoneVerified;
   const [jobFilter, setJobFilter] = useState('all');
   const [viewMode, setViewMode] = useState<'list' | 'pipeline'>('list');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1096,8 +1155,14 @@ export function EmployerApplicants() {
 
   const handleStatusChange = async (appId: string, status: AppStatus, label: string) => {
     if (isLive) {
+      if (recruiterMobileMissing) {
+        toast({ title: 'Mobile verification required', description: 'Verify your +91 recruiter mobile before advancing candidate stages.' });
+        navigate('/verify-mobile?next=%2Femployer%2Fapplicants');
+        return;
+      }
       const res = await setLiveApplicationStatus(appId, status);
       if (!res.ok) {
+        if (isVerifiedMobileRequiredError(res.error)) navigate('/verify-mobile?next=%2Femployer%2Fapplicants');
         toast({ title: 'Could not update stage', description: res.error, variant: 'destructive' });
         return;
       }
@@ -1110,6 +1175,11 @@ export function EmployerApplicants() {
   };
 
   const handleBulkShortlist = async () => {
+    if (isLive && recruiterMobileMissing) {
+      toast({ title: 'Mobile verification required', description: 'Verify your +91 recruiter mobile before shortlisting candidates.' });
+      navigate('/verify-mobile?next=%2Femployer%2Fapplicants');
+      return;
+    }
     const batch = selectedIds.slice(0, 25);
     for (const id of batch) {
       if (isLive) await setLiveApplicationStatus(id, 'shortlisted');
@@ -1123,6 +1193,11 @@ export function EmployerApplicants() {
   const handleScheduleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scheduleApp || !schedLoc.trim()) return;
+    if (isLive && recruiterMobileMissing) {
+      toast({ title: 'Mobile verification required', description: 'Verify your +91 recruiter mobile before scheduling interviews.' });
+      navigate('/verify-mobile?next=%2Femployer%2Fapplicants');
+      return;
+    }
     setSchedBusy(true);
     const res = await scheduleLiveInterview({
       applicationId: scheduleApp.id,
@@ -1134,6 +1209,7 @@ export function EmployerApplicants() {
     });
     setSchedBusy(false);
     if (!res.ok) {
+      if (isVerifiedMobileRequiredError(res.error)) navigate('/verify-mobile?next=%2Femployer%2Fapplicants');
       toast({ title: 'Could not schedule interview', description: res.error, variant: 'destructive' });
       return;
     }
@@ -1146,6 +1222,7 @@ export function EmployerApplicants() {
 
   return (
     <div className="space-y-4">
+      {recruiterMobileMissing && <RecruiterMobileRequiredBanner returnPath="/employer/applicants" />}
       <PageHeader
         eyebrow={orgName}
         title="Applicants & Hiring Pipeline"
@@ -1276,12 +1353,35 @@ export function EmployerApplicants() {
                           <StickyNote className="h-3.5 w-3.5" />
                         </Button>
                         {(a.status === 'applied' || a.status === 'viewed') && (
-                          <Button size="sm" variant="outline" onClick={() => setInviteApp({ id: a.id, label, jobTitle })} data-testid={`button-invite-app-${a.id}`}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              if (isLive && recruiterMobileMissing) {
+                                toast({ title: 'Mobile verification required', description: 'Verify your +91 recruiter mobile before inviting candidates.' });
+                                navigate('/verify-mobile?next=%2Femployer%2Fapplicants');
+                                return;
+                              }
+                              setInviteApp({ id: a.id, label, jobTitle });
+                            }}
+                            data-testid={`button-invite-app-${a.id}`}
+                          >
                             <Mail className="mr-1 h-3.5 w-3.5" /> Invite
                           </Button>
                         )}
                         {isLive && ['shortlisted', 'interview_scheduled', 'viewed'].includes(a.status) && (
-                          <Button size="sm" variant="outline" onClick={() => setScheduleApp({ id: a.id, label, jobTitle })}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              if (recruiterMobileMissing) {
+                                toast({ title: 'Mobile verification required', description: 'Verify your +91 recruiter mobile before scheduling interviews.' });
+                                navigate('/verify-mobile?next=%2Femployer%2Fapplicants');
+                                return;
+                              }
+                              setScheduleApp({ id: a.id, label, jobTitle });
+                            }}
+                          >
                             <CalendarClock className="mr-1 h-3.5 w-3.5" /> Interview
                           </Button>
                         )}
@@ -1502,9 +1602,12 @@ function InviteCandidateDialog({
 const SAVED_CANDIDATES_KEY = 'fleetwala.v2.saved_candidates';
 
 export function EmployerCandidates() {
-  const { state, jobs, orgName } = useEmployer();
+  const { state, jobs, orgName, isLive } = useEmployer();
   const { session } = useSession();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
+  const recruiterMobileMissing = isLive && !roleStatus.isAdmin && !roleStatus.phoneVerified;
   const [city, setCity] = useState('Delhi NCR');
   const [area, setArea] = useState('all');
   const [savedOnly, setSavedOnly] = useState(false);
@@ -1562,6 +1665,7 @@ export function EmployerCandidates() {
 
   return (
     <div className="space-y-4">
+      {recruiterMobileMissing && <RecruiterMobileRequiredBanner returnPath="/employer/candidates" />}
       <PageHeader
         eyebrow={`${orgName} · employer`}
         title="Find Candidates"
@@ -1641,7 +1745,19 @@ export function EmployerCandidates() {
                 <div className="flex flex-wrap gap-1">{c.skills.map((s) => <span key={s} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{s}</span>)}</div>
                 <div className="flex items-center justify-between border-t border-dashed pt-3">
                   <span className={cn('text-xs font-medium', c.available ? 'text-signal' : 'text-muted-foreground')}>{c.available ? 'Available now' : 'Not immediate'}</span>
-                  <Button size="sm" variant="outline" onClick={() => setInviting(c)} data-testid={`button-invite-${c.id}`}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (recruiterMobileMissing) {
+                        toast({ title: 'Mobile verification required', description: 'Verify your +91 recruiter mobile before inviting candidates.' });
+                        navigate('/verify-mobile?next=%2Femployer%2Fcandidates');
+                        return;
+                      }
+                      setInviting(c);
+                    }}
+                    data-testid={`button-invite-${c.id}`}
+                  >
                     <Send className="mr-1 h-3.5 w-3.5" /> Invite
                   </Button>
                 </div>
@@ -1983,8 +2099,27 @@ export function EmployerCompanyProfile() {
           </div>
         </form>
         <div className="rounded-xl bg-muted/40 p-4 text-xs space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+            <div>
+              <strong>Recruiter Mobile Verification:</strong>{' '}
+              {roleStatus.phoneVerified ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-signal">
+                  <ShieldCheck className="h-3.5 w-3.5" /> {roleStatus.verifiedPhoneMasked || 'Verified via OTP'}
+                </span>
+              ) : (
+                <span className="font-semibold text-amber-800">Not verified yet</span>
+              )}
+            </div>
+            <Link
+              href={roleStatus.phoneVerified ? '/verify-mobile?change=1&next=%2Femployer%2Fcompany' : '/verify-mobile?next=%2Femployer%2Fcompany'}
+              className="text-xs font-semibold text-primary underline"
+              data-testid="link-employer-mobile-verify"
+            >
+              {roleStatus.phoneVerified ? 'Change number' : 'Verify mobile now'}
+            </Link>
+          </div>
           <p><strong>Organization ID:</strong> <span className="font-mono">{liveOrg?.id || employer?.id || 'Not registered'}</span></p>
-          <p><strong>Verification Policy:</strong> Admin Trust &amp; Safety verifies employer entities before jobs go public.</p>
+          <p><strong>Organization KYC / KYB Verification:</strong> Admin Trust &amp; Safety verifies employer entities separately from recruiter mobile verification before jobs go public.</p>
           <p className="flex items-center gap-1.5 text-signal font-medium pt-1">
             <ShieldCheck className="h-4 w-4" /> Bound by FleetWala Zero Registration Fee compliance.
           </p>
@@ -1995,9 +2130,12 @@ export function EmployerCompanyProfile() {
 }
 
 export function EmployerMessages() {
-  const { orgName } = useEmployer();
+  const { orgName, isLive } = useEmployer();
   const { session } = useSession();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
+  const recruiterMobileMissing = isLive && !roleStatus.isAdmin && !roleStatus.phoneVerified;
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeId, setActiveId] = useState('');
   const [search, setSearch] = useState('');
@@ -2032,6 +2170,11 @@ export function EmployerMessages() {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (recruiterMobileMissing) {
+      toast({ title: 'Mobile verification required', description: 'Verify your +91 recruiter mobile number before sending messages.' });
+      navigate('/verify-mobile?next=%2Femployer%2Fmessages');
+      return;
+    }
     const body = text.trim();
     if (!body || !activeThread || sending) return;
     setSending(true);
@@ -2049,6 +2192,7 @@ export function EmployerMessages() {
 
   return (
     <div>
+      {recruiterMobileMissing && <RecruiterMobileRequiredBanner returnPath="/employer/messages" />}
       <PageHeader eyebrow={orgName} title="Messages" description="Direct communication with shortlisted and invited candidates. Phone numbers stay masked until authorized unlock." />
       {threads.length === 0 ? (
         <EmptyState icon={MessageSquare} title="No conversations yet" body="Shortlist an applicant or send an invitation to open a direct hiring thread." />
@@ -2116,6 +2260,12 @@ export function EmployerMessages() {
                 ))}
                 <div ref={endRef} />
               </div>
+              {recruiterMobileMissing && (
+                <div className="border-t bg-amber-500/10 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-amber-900">Verify your +91 recruiter mobile number before replying to candidates.</span>
+                  <Link href="/verify-mobile?next=%2Femployer%2Fmessages" className="font-semibold text-primary underline">Verify Mobile</Link>
+                </div>
+              )}
               <form onSubmit={handleSend} className="border-t p-3 flex gap-2 items-center bg-card">
                 <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message to candidate..." className="flex-1" maxLength={4000} disabled={sending} data-testid="input-employer-message" />
                 <Button type="submit" disabled={!text.trim() || sending} data-testid="button-employer-send"><Send className="h-4 w-4" /><span className="sr-only">Send</span></Button>

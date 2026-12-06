@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -34,7 +34,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { AppStatus, Application, Interview, Notice, Thread, WorkerProfile } from '@/lib/types';
 import { MobileOtpForm } from '@/components/mobile-otp-form';
-import { type AuthCapabilities, fetchAuthCapabilities, liveMode, useSession } from '@/lib/supabase';
+import { type AuthCapabilities, fetchAuthCapabilities, getSupabase, liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import { resolveAccountIdentity } from '@/lib/identity';
 import {
@@ -84,12 +84,19 @@ function StageTimeline({ status }: { status: AppStatus }) {
 
 function InterviewCards({ interviews, onRespond }: { interviews: Interview[]; onRespond: () => void }) {
   const { toast } = useToast();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const [noteOpenId, setNoteOpenId] = useState<string | null>(null);
   const [noteAction, setNoteAction] = useState<'reschedule' | 'decline'>('reschedule');
   const [noteText, setNoteText] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const act = async (id: string, action: 'accept' | 'decline' | 'reschedule', note?: string) => {
+    if (liveMode && (action === 'accept' || action === 'reschedule') && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+      toast({ title: 'Mobile verification required', description: 'Please verify your +91 mobile number before accepting or rescheduling an interview.' });
+      navigate('/verify-mobile?next=%2Fapplications');
+      return;
+    }
     setBusyId(id);
     const res = await respondToLiveInterview(id, action, note);
     setBusyId(null);
@@ -215,6 +222,8 @@ function InterviewCards({ interviews, onRespond }: { interviews: Interview[]; on
 export function Applications() {
   const { state, actions } = usePilot();
   const { session, user } = useSession();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [tab, setTab] = useState<'active' | 'interviews' | 'invitations' | 'closed'>('active');
@@ -260,6 +269,11 @@ export function Applications() {
   const pendingInvites = liveInvitations.filter((inv) => inv.status === 'pending').length;
 
   const handleInviteResponse = async (invitationId: string, accept: boolean) => {
+    if (liveMode && accept && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+      toast({ title: 'Mobile verification required', description: 'Verify your 10-digit Indian mobile number before accepting a hiring invitation.' });
+      navigate('/verify-mobile?next=%2Fapplications');
+      return;
+    }
     const res = await respondToLiveCandidateInvitation(invitationId, accept);
     if (!res.ok) {
       toast({ title: 'Could not update invitation', description: res.error, variant: 'destructive' });
@@ -436,7 +450,10 @@ export function Interviews() {
 export function Messages() {
   const { state, actions } = usePilot();
   const { session } = useSession();
+  const { roleStatus } = useAuth();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
+  const mobileUnverified = liveMode && Boolean(session) && !roleStatus.isAdmin && !roleStatus.phoneVerified;
   const [liveThreads, setLiveThreads] = useState<Thread[] | null>(null);
   const [activeId, setActiveId] = useState('');
   const [threadSearch, setThreadSearch] = useState('');
@@ -478,6 +495,11 @@ export function Messages() {
 
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (mobileUnverified) {
+      toast({ title: 'Mobile verification required', description: 'Verify your mobile number via SMS OTP before sending hiring messages.' });
+      navigate('/verify-mobile?next=%2Fmessages');
+      return;
+    }
     const msgText = text.trim();
     if (!msgText || !thread) return;
     setSendFailed(false);
@@ -583,6 +605,12 @@ export function Messages() {
                 ))}
                 <div ref={endRef} />
               </div>
+              {mobileUnverified && (
+                <div className="border-t bg-amber-500/10 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2" data-testid="banner-messages-verify-mobile">
+                  <span className="text-amber-900 font-medium">Verify your +91 mobile number before sending new messages. Existing chat history remains readable.</span>
+                  <Link href="/verify-mobile?next=%2Fmessages" className="font-semibold text-primary underline">Verify Mobile</Link>
+                </div>
+              )}
               <form onSubmit={send} className="flex items-center gap-2 border-t p-3">
                 <Input
                   value={text}
@@ -737,7 +765,8 @@ type ProfileForm = z.infer<typeof profileSchema>;
 export function Profile() {
   const { state, actions } = usePilot();
   const { session } = useSession();
-  const { refreshRole } = useAuth();
+  const { roleStatus, refreshRole } = useAuth();
+  const [, navigate] = useLocation();
   const { lang } = useI18n();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -795,6 +824,11 @@ export function Profile() {
       expected_earnings_period: 'monthly',
     };
     if (liveMode && session) {
+      if (v.discoverable && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+        toast({ title: 'Mobile verification required', description: 'Verify your +91 mobile number via SMS OTP before enabling employer discoverability.' });
+        navigate('/verify-mobile?next=%2Fprofile');
+        return;
+      }
       const res = await saveLiveWorkerProfileV2(payload);
       if (res.ok) {
         setLoadedProfile((prev) => ({ ...prev, ...payload, full_name: v.first_name }));
@@ -931,9 +965,27 @@ export function Profile() {
                       {field.value ? <Eye className="h-4 w-4 text-signal" /> : <EyeOff className="h-4 w-4" />}
                       Let verified employers find me
                     </FormLabel>
-                    <FormDescription>Off by default. Verified employers see an anonymised card (Area, Experience, Vehicle), never your phone number.</FormDescription>
+                    <FormDescription>
+                      Off by default. Verified employers see an anonymised card (Area, Experience, Vehicle), never your phone number.
+                      {liveMode && session && !roleStatus.isAdmin && !roleStatus.phoneVerified && (
+                        <> <Link href="/verify-mobile?next=%2Fprofile" className="font-semibold text-primary underline">Verify mobile first</Link> to enable discoverability.</>
+                      )}
+                    </FormDescription>
                   </div>
-                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} data-testid="switch-discoverable" /></FormControl>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={(next) => {
+                        if (next && liveMode && session && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+                          toast({ title: 'Mobile verification required', description: 'Verify your mobile number via SMS OTP to enable discoverability.' });
+                          navigate('/verify-mobile?next=%2Fprofile');
+                          return;
+                        }
+                        field.onChange(next);
+                      }}
+                      data-testid="switch-discoverable"
+                    />
+                  </FormControl>
                 </FormItem>
               )} />
             </div>
@@ -983,7 +1035,8 @@ export function Profile() {
 
 export function SettingsPage() {
   const { state, actions } = usePilot();
-  const { session, user, roleStatus, logout } = useAuth();
+  const { session, user, roleStatus, refreshRole, logout } = useAuth();
+  const [, navigate] = useLocation();
   const { lang, setLang, t } = useI18n();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -1022,6 +1075,11 @@ export function SettingsPage() {
 
   const handleToggleDiscoverability = async (next: boolean) => {
     if (liveMode && session) {
+      if (next && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+        toast({ title: 'Mobile verification required', description: 'Please verify your +91 mobile number via SMS OTP before turning on discoverability.' });
+        navigate('/verify-mobile?next=%2Fsettings');
+        return;
+      }
       setDiscoverBusy(true);
       const res = await setLiveWorkerDiscoverability(next);
       setDiscoverBusy(false);
@@ -1097,21 +1155,26 @@ export function SettingsPage() {
               {user?.email && (
                 <p className="mt-0.5 text-[11px] text-muted-foreground truncate">Email: <span className="text-foreground">{user.email}</span></p>
               )}
-              {user?.phone && (
-                <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal" data-testid="badge-mobile-verified">
-                  <ShieldCheck className="h-3 w-3" /> {user.phone} · {t('mobileVerifiedBadge')}
-                </p>
+              {roleStatus.phoneVerified && (
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <p className="inline-flex items-center gap-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal" data-testid="badge-mobile-verified">
+                    <ShieldCheck className="h-3 w-3" /> {roleStatus.verifiedPhoneMasked || user?.phone} · {t('mobileVerifiedBadge')}
+                  </p>
+                  <Link href="/verify-mobile?change=1&next=%2Fsettings" className="text-[11px] font-semibold text-primary hover:underline" data-testid="link-change-verified-mobile">
+                    {t('changeMobileCta')}
+                  </Link>
+                </div>
               )}
             </div>
           </div>
-          {caps?.phoneAuthEnabled && !user?.phone && (
+          {!roleStatus.phoneVerified && (
             <div className="mt-4 rounded-xl border bg-muted/30 p-3.5 space-y-3" data-testid="section-link-mobile">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-semibold text-foreground">{t('linkMobileTitle')}</p>
                   <p className="text-[11px] text-muted-foreground">{t('linkMobileDesc')}</p>
                 </div>
-                {!linkPhoneOpen && (
+                {caps?.phoneAuthEnabled ? !linkPhoneOpen && (
                   <Button
                     type="button"
                     size="sm"
@@ -1125,9 +1188,13 @@ export function SettingsPage() {
                   >
                     {t('linkMobileCta')}
                   </Button>
+                ) : (
+                  <Link href="/verify-mobile?next=%2Fsettings" className="text-xs font-semibold text-primary underline">
+                    {t('verifyMobileActionCta')}
+                  </Link>
                 )}
               </div>
-              {linkPhoneOpen && (
+              {caps?.phoneAuthEnabled && linkPhoneOpen && (
                 <div className="space-y-2">
                   {linkPhoneError && (
                     <p className="rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive" role="alert">
@@ -1138,9 +1205,12 @@ export function SettingsPage() {
                     mode="link"
                     resendCooldownSeconds={caps.resendCooldownSeconds}
                     onError={setLinkPhoneError}
-                    onSuccess={() => {
+                    onSuccess={async () => {
                       setLinkPhoneOpen(false);
                       setLinkPhoneError(null);
+                      await getSupabase()?.auth.refreshSession().catch(() => undefined);
+                      await refreshRole();
+                      queryClient.invalidateQueries({ queryKey: ['worker-profile', user?.id] });
                       toast({ title: t('mobileVerifiedBadge'), description: 'Your mobile number is now verified and linked to your account.' });
                     }}
                   />

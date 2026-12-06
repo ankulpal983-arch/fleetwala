@@ -59,15 +59,21 @@ export function SignupPage() {
   const handleMobileSignupSuccess = async () => {
     const status = await resolveUserRoleStatus();
     if (status.role === 'employer' || role === 'employer') {
-      navigate(status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer');
+      const target = status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer';
+      if (!status.onboarded && !status.phoneVerified) {
+        navigate(`/verify-mobile?next=${encodeURIComponent(target)}`);
+      } else {
+        navigate(target);
+      }
     } else {
-      navigate(
-        status.onboarded
-          ? (nextPath ?? '/')
-          : nextPath
-            ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
-            : '/onboarding/worker',
-      );
+      const onboardingPath = nextPath
+        ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
+        : '/onboarding/worker';
+      if (!status.onboarded && !status.phoneVerified) {
+        navigate(`/verify-mobile?next=${encodeURIComponent(onboardingPath)}`);
+      } else {
+        navigate(status.onboarded ? (nextPath ?? '/') : onboardingPath);
+      }
     }
   };
 
@@ -114,7 +120,13 @@ export function SignupPage() {
 
       // If user session exists immediately (email confirmation disabled in Supabase)
       if (res.session) {
-        navigate(role === 'employer' ? '/onboarding/employer' : '/onboarding/worker');
+        const status = await resolveUserRoleStatus();
+        const onboardingPath = role === 'employer' ? '/onboarding/employer' : '/onboarding/worker';
+        if (!status.phoneVerified) {
+          navigate(`/verify-mobile?next=${encodeURIComponent(onboardingPath)}`);
+        } else {
+          navigate(onboardingPath);
+        }
       } else {
         // Confirmation link sent
         navigate(`/verify-email?email=${encodeURIComponent(email.trim())}`);

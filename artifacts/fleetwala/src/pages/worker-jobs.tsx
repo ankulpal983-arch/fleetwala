@@ -44,7 +44,7 @@ import { liveMode, useSession } from '@/lib/supabase';
 import {
   applyToLiveJob, getLiveApplications, getLiveJobs, getLiveSavedJobs,
   getLiveWorkerDailyUsage, getLiveWorkerInterviews, getLiveWorkerProfile,
-  submitLiveSafetyReport, toggleLiveSavedJob,
+  isVerifiedMobileRequiredError, submitLiveSafetyReport, toggleLiveSavedJob,
 } from '@/lib/repo';
 
 type Sort = JobSortOrder;
@@ -1157,6 +1157,7 @@ export function JobDetail() {
   const search = useSearch();
   const { state, actions } = usePilot();
   const { session } = useSession();
+  const { ready: authReady, roleStatus } = useAuth();
   const { lang, t } = useI18n();
   const queryClient = useQueryClient();
   const { activeLive, hasLiveProfile, uid, profile: p, appsMap: myApps, savedIds, usageToday } = useWorkerLiveState();
@@ -1184,12 +1185,19 @@ export function JobDetail() {
 
   const app = job ? myApps.get(job.id) : undefined;
 
+  const mobileVerificationRequired = liveMode && authReady && Boolean(session) && !roleStatus.isAdmin && !roleStatus.phoneVerified;
+
   useEffect(() => {
     const wantApply = new URLSearchParams(search).get('apply') === '1';
-    if (wantApply && session && job && isLiveJob(job) && !app) {
+    if (!wantApply || !session || !job || !isLiveJob(job) || app) return;
+    if (mobileVerificationRequired) {
+      navigate(`/verify-mobile?next=${encodeURIComponent(`/jobs/${job.id}?apply=1`)}`);
+      return;
+    }
+    if (authReady) {
       setApplyOpen(true);
     }
-  }, [search, session, job?.id, app]);
+  }, [search, session, authReady, mobileVerificationRequired, job?.id, app, navigate]);
 
   useEffect(() => {
     const scriptId = 'fw-jobposting-jsonld';
@@ -1269,6 +1277,16 @@ export function JobDetail() {
       navigate(`/login?next=${encodeURIComponent(`/jobs/${job.id}?apply=1`)}`);
       return;
     }
+    if (liveMode && !roleStatus.isAdmin && !roleStatus.phoneVerified) {
+      toast({
+        title: t('verifyMobileActionBannerTitle'),
+        description: lang === 'hi'
+          ? 'आवेदन करने से पहले +91 मोबाइल नंबर वेरिफाई करें।'
+          : 'Verify your 10-digit Indian mobile number via SMS OTP to apply.',
+      });
+      navigate(`/verify-mobile?next=${encodeURIComponent(`/jobs/${job.id}?apply=1`)}`);
+      return;
+    }
     setApplyOpen(true);
   };
 
@@ -1300,6 +1318,11 @@ export function JobDetail() {
           description: res.data?.wasExisting ? 'Already applied previously.' : 'Your profile & answers have been shared.',
         });
       } else {
+        if (isVerifiedMobileRequiredError(res.error)) {
+          setApplyOpen(false);
+          navigate(`/verify-mobile?next=${encodeURIComponent(`/jobs/${job.id}?apply=1`)}`);
+          return;
+        }
         toast({ title: 'Could not apply', description: res.error, variant: 'destructive' });
       }
       return;

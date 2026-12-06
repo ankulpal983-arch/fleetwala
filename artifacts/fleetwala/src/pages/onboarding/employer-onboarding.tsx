@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { LanguageSwitch, PilotChip, Wordmark } from '@/components/shell';
 import { ALL_CITIES } from '@/lib/locations';
 import { DELIVERY_CATEGORIES, EMPLOYER_BUSINESS_KINDS } from '@/lib/taxonomy';
-import { getSupabase, useSession } from '@/lib/supabase';
+import { getSupabase, liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import { getLiveEmployerOrg, registerLiveEmployer } from '@/lib/repo';
 import { cn } from '@/lib/utils';
@@ -23,7 +23,13 @@ const STEP_LABELS = ['Recruiter', 'Business Details', 'Hiring Scope', 'Verificat
 export function EmployerOnboardingPage() {
   const [, navigate] = useLocation();
   const { session, user } = useSession();
-  const { refreshRole } = useAuth();
+  const { ready, roleStatus, refreshRole } = useAuth();
+
+  useEffect(() => {
+    if (liveMode && ready && session && !roleStatus.isAdmin && !roleStatus.employerOrg && !roleStatus.phoneVerified) {
+      navigate(`/verify-mobile?next=${encodeURIComponent('/onboarding/employer')}`);
+    }
+  }, [ready, session, roleStatus.isAdmin, roleStatus.employerOrg, roleStatus.phoneVerified, navigate]);
 
   const [step, setStep] = useState(1);
   const [contactName, setContactName] = useState(user?.user_metadata?.full_name || '');
@@ -163,8 +169,15 @@ export function EmployerOnboardingPage() {
             >
               {step === 1 && (
                 <>
-                  <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                    <UserRound className="h-4 w-4" /> Step 1: Recruiter Contact Details
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                      <UserRound className="h-4 w-4" /> Step 1: Recruiter Contact Details
+                    </div>
+                    {roleStatus.phoneVerified && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-signal/10 px-2.5 py-0.5 text-[11px] font-semibold text-signal">
+                        <ShieldCheck className="h-3 w-3" /> Recruiter mobile verified {roleStatus.verifiedPhoneMasked ?? ''}
+                      </span>
+                    )}
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">

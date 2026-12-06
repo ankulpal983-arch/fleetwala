@@ -19,6 +19,23 @@ export interface RepositoryResult<T = void> {
   error?: string;
 }
 
+export function isVerifiedMobileRequiredError(message?: string | null): boolean {
+  if (!message) return false;
+  return /verified indian mobile number required/i.test(message);
+}
+
+export function formatLiveError(error: { message?: string; code?: string } | null | undefined, fallback = 'Request failed'): string {
+  const msg = error?.message?.trim() || '';
+  if (!msg) return fallback;
+  if (/verified indian mobile number required/i.test(msg)) {
+    return 'Please verify your 10-digit Indian mobile number via SMS OTP to continue.';
+  }
+  if (/pre-production access is currently restricted/i.test(msg)) {
+    return 'Pre-production access is currently restricted to approved reviewers.';
+  }
+  return msg;
+}
+
 /** Application status mapping between UI labels and PostgreSQL application_state enum */
 export function toDbAppStatus(status: AppStatus): string {
   if (status === 'viewed') return 'reviewing';
@@ -187,8 +204,10 @@ export async function getLiveJobs(): Promise<Job[]> {
     .eq('state', 'published')
     .order('created_at', { ascending: false });
 
-  if (error || !data) return [];
-  return data.map((j: any) => mapDbRowToJob(j));
+  if (error) {
+    throw new Error(error.message || 'Could not fetch live delivery jobs');
+  }
+  return (data ?? []).map((j: any) => mapDbRowToJob(j));
 }
 
 /** Fetch employer jobs from Supabase */
@@ -259,7 +278,7 @@ export async function applyToLiveJob(
 
   const { data, error } = await c.rpc('apply_to_job', { p_job_id: jobId });
   if (error) {
-    return { ok: false, error: error.message };
+    return { ok: false, error: formatLiveError(error) };
   }
 
   const result = Array.isArray(data) ? data[0] : data;
@@ -284,7 +303,7 @@ export async function getLiveWorkerProfile(): Promise<WorkerProfile | null> {
     .from('workers')
     .select('*')
     .eq('user_id', user.id)
-    .single();
+    .maybeSingle();
 
   if (error || !data) return null;
 
@@ -417,7 +436,7 @@ export async function setLiveWorkerDiscoverability(discoverable: boolean): Promi
     return { ok: true, data: discoverable };
   }
 
-  return { ok: false, error: rpcErr.message };
+  return { ok: false, error: formatLiveError(rpcErr) };
 }
 
 /** Fetch active worker's real job applications from Supabase */
@@ -580,7 +599,7 @@ export async function submitLiveJobDraft(jobId: string): Promise<RepositoryResul
   const { error } = await c.rpc('submit_job', { p_job_id: jobId });
   if (error) {
     console.error('[Repo] submitLiveJobDraft error:', error);
-    return { ok: false, error: error.message };
+    return { ok: false, error: formatLiveError(error) };
   }
   return { ok: true };
 }
@@ -774,7 +793,7 @@ export async function registerLiveEmployer(
     p_employer_type: employerType,
   });
 
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: formatLiveError(error) };
   return { ok: true, data: { employerId: data } };
 }
 
@@ -850,26 +869,74 @@ export interface UserRoleStatus {
   isAdmin: boolean;
   isEmployer: boolean;
   isWorker: boolean;
+  phoneVerified: boolean;
+  verifiedPhoneMasked?: string | null;
+  preproductionAuthorized: boolean;
   workerProfile?: WorkerProfile | null;
   employerOrg?: { id: string; legal_name: string; employer_type: string; verification_state: string } | null;
 }
 
-/** Resolves trusted database role and onboarding status without trusting frontend role */
+/** Resolves trusted database role, mobile verification status, and onboarding state */
 export async function resolveUserRoleStatus(): Promise<UserRoleStatus> {
   const c = getSupabase();
   if (!c) {
-    return { role: 'worker', onboarded: false, isAdmin: false, isEmployer: false, isWorker: true };
+    return {
+      role: 'worker',
+      onboarded: false,
+      isAdmin: false,
+      isEmployer: false,
+      isWorker: true,
+      phoneVerified: false,
+      verifiedPhoneMasked: null,
+      preproductionAuthorized: true,
+    };
   }
 
   const { data: { user } } = await c.auth.getUser();
   if (!user) {
-    return { role: 'worker', onboarded: false, isAdmin: false, isEmployer: false, isWorker: true };
+    return {
+      role: 'worker',
+      onboarded: false,
+      isAdmin: false,
+      isEmployer: false,
+      isWorker: true,
+      phoneVerified: false,
+      verifiedPhoneMasked: null,
+      preproductionAuthorized: true,
+    };
+  }
+
+  // Resolve authoritative verification & pre-production status from Postgres (auth.users.phone_confirmed_at)
+  let phoneVerified = Boolean((user as any).phone_confirmed_at && user.phone && /^\+?91[6-9]\d{9}$/.test(user.phone));
+  let verifiedPhoneMasked: string | null = phoneVerified && user.phone
+    ? `+91 ******${user.phone.slice(-4)}`
+    : null;
+  let preproductionAuthorized = true;
+
+  try {
+    const { data: verifRows, error: verifErr } = await c.rpc('get_my_verification_status');
+    if (!verifErr && Array.isArray(verifRows) && verifRows[0]) {
+      phoneVerified = Boolean(verifRows[0].phone_verified);
+      verifiedPhoneMasked = verifRows[0].verified_phone_masked ?? verifiedPhoneMasked;
+      preproductionAuthorized = verifRows[0].preproduction_authorized ?? true;
+    }
+  } catch {
+    // Preserve auth-derived phone_confirmed_at status if RPC unavailable
   }
 
   // 1. Check if user is allowlisted admin
   const { data: isAdminData } = await c.rpc('is_admin');
   if (Boolean(isAdminData)) {
-    return { role: 'admin', onboarded: true, isAdmin: true, isEmployer: false, isWorker: false };
+    return {
+      role: 'admin',
+      onboarded: true,
+      isAdmin: true,
+      isEmployer: false,
+      isWorker: false,
+      phoneVerified,
+      verifiedPhoneMasked,
+      preproductionAuthorized: true,
+    };
   }
 
   // 2. Check if user has an active employer membership
@@ -881,6 +948,9 @@ export async function resolveUserRoleStatus(): Promise<UserRoleStatus> {
       isAdmin: false,
       isEmployer: true,
       isWorker: false,
+      phoneVerified,
+      verifiedPhoneMasked,
+      preproductionAuthorized,
       employerOrg,
     };
   }
@@ -894,6 +964,9 @@ export async function resolveUserRoleStatus(): Promise<UserRoleStatus> {
       isAdmin: false,
       isEmployer: true,
       isWorker: false,
+      phoneVerified,
+      verifiedPhoneMasked,
+      preproductionAuthorized,
       employerOrg: null,
     };
   }
@@ -908,6 +981,9 @@ export async function resolveUserRoleStatus(): Promise<UserRoleStatus> {
     isAdmin: false,
     isEmployer: false,
     isWorker: true,
+    phoneVerified,
+    verifiedPhoneMasked,
+    preproductionAuthorized,
     workerProfile,
   };
 }
@@ -1029,11 +1105,11 @@ export async function setLiveApplicationStatus(
       p_application_id: applicationId,
       p_status: dbStatus as any,
     });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: formatLiveError(error) };
     return { ok: true };
   }
 
-  return { ok: false, error: v2Err.message };
+  return { ok: false, error: formatLiveError(v2Err) };
 }
 
 /** Fetch jobs for Admin moderation queue */
@@ -1411,7 +1487,7 @@ export async function sendLiveMessage(conversationId: string, body: string): Pro
     p_body: body.trim(),
   });
 
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: formatLiveError(error) };
   return { ok: true, data: { messageId: data } };
 }
 
@@ -1430,7 +1506,7 @@ export async function updateLiveEmployerJobState(
 
   if (error) {
     console.error('[Repo] updateLiveEmployerJobState error:', error);
-    return { ok: false, error: error.message };
+    return { ok: false, error: formatLiveError(error) };
   }
 
   return { ok: true, data: { newState: data } };
@@ -1497,7 +1573,7 @@ export async function createLiveApplicationInvitation(
 
   if (error) {
     console.error('[Repo] createLiveApplicationInvitation error:', error);
-    return { ok: false, error: error.message };
+    return { ok: false, error: formatLiveError(error) };
   }
 
   return { ok: true, data: { invitationId: data } };
@@ -1520,7 +1596,7 @@ export async function createLiveCandidateInvitation(
 
   if (error) {
     console.error('[Repo] createLiveCandidateInvitation error:', error);
-    return { ok: false, error: error.message };
+    return { ok: false, error: formatLiveError(error) };
   }
 
   return { ok: true, data: { invitationId: data } };
@@ -1541,7 +1617,7 @@ export async function respondToLiveCandidateInvitation(
 
   if (error) {
     console.error('[Repo] respondToLiveCandidateInvitation error:', error);
-    return { ok: false, error: error.message };
+    return { ok: false, error: formatLiveError(error) };
   }
 
   return { ok: true };
@@ -1600,7 +1676,6 @@ export async function saveLiveWorkerProfileV2(profile: Partial<WorkerProfile>): 
         .update({
           postal_code: profile.pincode || null,
           state_name: profile.state_name || null,
-          phone_e164: profile.phone || null,
           preferred_language: profile.preferred_language || 'en',
           age_confirmed: Boolean(profile.age_confirmed),
           has_driving_licence: Boolean(profile.has_driving_licence),
@@ -1714,7 +1789,7 @@ export async function scheduleLiveInterview(params: {
     p_interviewer_name: params.interviewerName || null,
     p_employer_note: params.note || null,
   });
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: formatLiveError(error) };
   return { ok: true, data: { interviewId: data } };
 }
 
@@ -1730,7 +1805,7 @@ export async function respondToLiveInterview(
     p_action: action,
     p_worker_note: workerNote || null,
   });
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: formatLiveError(error) };
   return { ok: true };
 }
 

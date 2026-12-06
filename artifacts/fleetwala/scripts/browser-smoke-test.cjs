@@ -9,6 +9,7 @@ const routesToTest = [
   { url: 'http://localhost:3000/login', name: 'login', expectedText: 'Verified Logistics Identity Network' },
   { url: 'http://localhost:3000/signup', name: 'signup', expectedText: 'Create your FleetWala account' },
   { url: 'http://localhost:3000/verify-email', name: 'verify-email', expectedText: 'Check your email' },
+  { url: 'http://localhost:3000/verify-mobile', name: 'verify-mobile', expectedText: 'Verify your mobile number' },
   { url: 'http://localhost:3000/forgot-password', name: 'forgot-password', expectedText: 'Reset your password' },
   { url: 'http://localhost:3000/onboarding/worker', name: 'onboarding-worker', expectedText: 'Location & Vehicle' },
   { url: 'http://localhost:3000/onboarding/employer', name: 'onboarding-employer', expectedText: 'Set up your employer workspace' },

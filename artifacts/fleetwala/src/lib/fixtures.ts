@@ -125,7 +125,7 @@ export function makeSeed(): PilotState {
     audit: [
       { id: 'au-1', at: hAgo(3), actor: 'Pilot admin', action: 'employer.verify', target: 'Kesari Quick' },
       { id: 'au-2', at: hAgo(11), actor: 'Pilot admin', action: 'job.approve', target: 'Parcel delivery partner' },
-      { id: 'au-3', at: hAgo(29), actor: 'Ghar-Tak Parcels', action: 'job.submit', target: 'Night hub supervisor' },
+      { id: 'au-3', at: hAgo(29), actor: 'Ghar-Tak Parcels', action: 'job.submit', target: 'Parcel delivery lead' },
     ],
     tickets: [
       { id: 'tk-1', subject: 'Employer asked for a joining deposit', body: 'A recruiter on a call asked for 2,000 rupees before joining. Is that allowed?', from: 'worker', topic: 'Safety', status: 'open', created_at: hAgo(5) },
@@ -139,17 +139,17 @@ export function makeSeed(): PilotState {
         role: 'Sample shortlisted conversation',
         job_id: 'job-103',
         messages: [
-          { id: 'm1', from: 'them', text: 'Namaste Ravi, you are shortlisted for the cold-room picker role. Can you come for a 20-minute walk-through on Thursday?', at: hAgo(20) },
+          { id: 'm1', from: 'them', text: 'Namaste Ravi, you are shortlisted for the quick-commerce delivery partner role. Can you come for a 20-minute walk-through on Thursday?', at: hAgo(20) },
           { id: 'm2', from: 'me', text: 'Yes, Thursday works. What time should I come?', at: hAgo(19) },
           { id: 'm3', from: 'them', text: 'Any time between 7 and 9 pm. Ask for the night shift lead at gate 2.', at: hAgo(18) },
         ],
       },
     ],
     notifications: [
-      { id: 'n-1', title: 'Shortlisted: Cold-room picker', body: 'Dakshin Cold Chain shortlisted your application.', at: hAgo(20), read: false, href: '/applications' },
+      { id: 'n-1', title: 'Shortlisted: Quick-commerce delivery partner', body: 'Dakshin Express Delivery shortlisted your application.', at: hAgo(20), read: false, href: '/applications' },
       { id: 'n-2', title: 'New message', body: 'Hub lead, Dakshin Cold Chain sent you a message.', at: hAgo(18), read: false, href: '/messages' },
       { id: 'n-3', title: '4 new jobs near Koramangala', body: 'Delivery and hub roles posted in the last 24 hours.', at: hAgo(30), read: true, href: '/' },
-      { id: 'n-4', title: 'Application viewed', body: 'Swiftline Hubs opened your application for Hub sorter.', at: hAgo(26), read: true, href: '/applications' },
+      { id: 'n-4', title: 'Application viewed', body: 'Swiftline Hubs opened your application for Parcel delivery partner.', at: hAgo(26), read: true, href: '/applications' },
     ],
     team: [
       { id: 'tm-1', name: 'Pilot owner', role: 'Owner', status: 'active' },

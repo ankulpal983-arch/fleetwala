@@ -69,15 +69,21 @@ export function AuthCallbackPage() {
               if (status.role === 'admin') {
                 navigate('/admin');
               } else if (status.role === 'employer') {
-                navigate(status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer');
+                const target = status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer';
+                if (!status.onboarded && !status.phoneVerified) {
+                  navigate(`/verify-mobile?next=${encodeURIComponent(target)}`);
+                } else {
+                  navigate(target);
+                }
               } else {
-                navigate(
-                  status.onboarded
-                    ? (nextPath ?? '/')
-                    : nextPath
-                      ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
-                      : '/onboarding/worker',
-                );
+                const onboardingPath = nextPath
+                  ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
+                  : '/onboarding/worker';
+                if (!status.onboarded && !status.phoneVerified) {
+                  navigate(`/verify-mobile?next=${encodeURIComponent(onboardingPath)}`);
+                } else {
+                  navigate(status.onboarded ? (nextPath ?? '/') : onboardingPath);
+                }
               }
             }
           });
@@ -89,15 +95,21 @@ export function AuthCallbackPage() {
         if (status.role === 'admin') {
           navigate('/admin');
         } else if (status.role === 'employer') {
-          navigate(status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer');
+          const target = status.onboarded ? (nextPath ?? '/employer') : '/onboarding/employer';
+          if (!status.onboarded && !status.phoneVerified) {
+            navigate(`/verify-mobile?next=${encodeURIComponent(target)}`);
+          } else {
+            navigate(target);
+          }
         } else {
-          navigate(
-            status.onboarded
-              ? (nextPath ?? '/')
-              : nextPath
-                ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
-                : '/onboarding/worker',
-          );
+          const onboardingPath = nextPath
+            ? `/onboarding/worker?next=${encodeURIComponent(nextPath)}`
+            : '/onboarding/worker';
+          if (!status.onboarded && !status.phoneVerified) {
+            navigate(`/verify-mobile?next=${encodeURIComponent(onboardingPath)}`);
+          } else {
+            navigate(status.onboarded ? (nextPath ?? '/') : onboardingPath);
+          }
         }
       } catch (err: any) {
         setErrorMsg(err?.message || 'Authentication exchange failed.');
