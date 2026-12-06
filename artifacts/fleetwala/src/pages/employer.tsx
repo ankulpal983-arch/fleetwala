@@ -39,8 +39,10 @@ import type {
   AppStatus, Candidate, EmployerStatus, Interview, Job, JobCategory,
   JobStatus, Notice, ScreeningQuestion, TeamMember, Thread, WorkerProfile,
 } from '@/lib/types';
-import { liveMode, useSession } from '@/lib/supabase';
+import { getSupabase, liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAccountIdentity } from '@/lib/identity';
+import { useI18n } from '@/lib/i18n';
 import {
   createLiveApplicationInvitation, createLiveCandidateInvitation, createLiveJobDraft,
   discoverLiveCandidates, getLiveConversations, getLiveEmployerApplicants,
@@ -163,6 +165,9 @@ function OrgRequiredBanner() {
 
 export function EmployerOverview() {
   const { jobs, apps, interviews, employer, liveOrg, orgName, isLive, loading } = useEmployer();
+  const { user, roleStatus } = useAuth();
+  const { lang } = useI18n();
+  const identity = resolveAccountIdentity({ user, roleStatus, lang });
   const [dateRange, setDateRange] = useState<'today' | '7d' | '30d' | 'all'>('30d');
 
   const filteredApps = useMemo(() => {
@@ -188,8 +193,8 @@ export function EmployerOverview() {
       {isLive && !loading && !liveOrg && <OrgRequiredBanner />}
 
       <PageHeader
-        eyebrow={`${orgName} · employer`}
-        title="Hiring overview"
+        eyebrow={`${orgName} · Employer`}
+        title={!identity.isFallback ? `Welcome, ${identity.displayName}` : 'Hiring overview'}
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
             Verification: <StatusPill status={employer?.status ?? 'unverified'} />
@@ -1901,26 +1906,82 @@ export function EmployerTeam() {
 
 export function EmployerCompanyProfile() {
   const { employer, liveOrg, orgName } = useEmployer();
+  const { user, roleStatus, refreshRole } = useAuth();
+  const { lang } = useI18n();
+  const { toast } = useToast();
+  const identity = resolveAccountIdentity({ user, roleStatus, lang });
+  const [recruiterName, setRecruiterName] = useState(identity.isFallback ? '' : identity.displayName);
+  const [savingName, setSavingName] = useState(false);
   const kindLabel = EMPLOYER_BUSINESS_KINDS.find((k) => k.code === employer?.kind)?.label || employer?.kind || 'Logistics Partner';
+
+  useEffect(() => {
+    if (!identity.isFallback) setRecruiterName(identity.displayName);
+  }, [identity.displayName, identity.isFallback]);
+
+  const handleSaveRecruiterName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = recruiterName.trim();
+    if (clean.length < 2) {
+      toast({ title: 'Enter your full name', description: 'Recruiter display name must be at least 2 characters.', variant: 'destructive' });
+      return;
+    }
+    setSavingName(true);
+    try {
+      const c = getSupabase();
+      if (c) {
+        const { error } = await c.auth.updateUser({ data: { full_name: clean } });
+        if (error) {
+          toast({ title: 'Update failed', description: error.message, variant: 'destructive' });
+          return;
+        }
+        await refreshRole();
+        toast({ title: 'Recruiter name updated', description: 'Your display name is now updated across the header and dashboard.' });
+      }
+    } finally {
+      setSavingName(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader
         eyebrow="Employer Profile"
         title="Company & Verification Status"
-        description="Public trust details displayed alongside your verified delivery listings."
+        description="Recruiter identity and organization trust details displayed alongside your verified delivery listings."
       />
       <div className="rounded-2xl border bg-card p-6 space-y-4 shadow-xs">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Monogram name={orgName} size="lg" />
-            <div>
-              <h2 className="text-xl font-bold">{orgName}</h2>
+            <div className="min-w-0">
+              <h2 className="text-xl font-bold truncate">{orgName}</h2>
               <p className="text-xs text-muted-foreground">{kindLabel}</p>
             </div>
           </div>
           <StatusPill status={employer?.status ?? 'unverified'} />
         </div>
+
+        <form onSubmit={handleSaveRecruiterName} className="rounded-xl border bg-muted/25 p-4 space-y-3" data-testid="form-recruiter-display-name">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-foreground">Recruiter Display Name</p>
+              <p className="text-[11px] text-muted-foreground">Shown in the account header, dropdown, and hiring overview.</p>
+            </div>
+            {user?.email && <span className="text-[11px] text-muted-foreground">Account email: {user.email}</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={recruiterName}
+              onChange={(e) => setRecruiterName(e.target.value)}
+              placeholder="e.g. Anand Sharma"
+              className="h-9 max-w-xs text-sm"
+              data-testid="input-recruiter-name"
+            />
+            <Button type="submit" size="sm" disabled={savingName || recruiterName.trim().length < 2} data-testid="button-save-recruiter-name">
+              {savingName ? 'Saving…' : 'Save Name'}
+            </Button>
+          </div>
+        </form>
         <div className="rounded-xl bg-muted/40 p-4 text-xs space-y-1.5">
           <p><strong>Organization ID:</strong> <span className="font-mono">{liveOrg?.id || employer?.id || 'Not registered'}</span></p>
           <p><strong>Verification Policy:</strong> Admin Trust &amp; Safety verifies employer entities before jobs go public.</p>

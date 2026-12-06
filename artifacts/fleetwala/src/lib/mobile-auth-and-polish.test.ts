@@ -46,7 +46,9 @@ test('Employer header removes duplicate Post a Job button beside logo', () => {
   const shellSource = fs.readFileSync(path.join(SRC_ROOT, 'components', 'shell.tsx'), 'utf8');
   assert.equal(shellSource.includes('button-header-post-job'), false);
   assert.equal(shellSource.includes('badge-employer-context'), true);
-  assert.equal(shellSource.includes('user?.email || user?.phone'), true);
+  assert.equal(shellSource.includes('identity.displayName'), true);
+  assert.equal(shellSource.includes('user?.email'), false);
+  assert.equal(shellSource.includes('user?.phone'), false);
 });
 
 test('Auth and legal pages contain strictly delivery-only role copy', () => {

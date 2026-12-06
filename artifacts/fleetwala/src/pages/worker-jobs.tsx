@@ -35,6 +35,8 @@ import {
   deliveryCategoryLabel, deliveryModeLabel, employmentTypeLabel,
 } from '@/lib/taxonomy';
 import { evaluateJobMatch, filterAndRankDeliveryJobs, type JobSortOrder } from '@/lib/matching';
+import { useAuth } from '@/lib/auth-context';
+import { resolveAccountIdentity } from '@/lib/identity';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { Application, ScreeningAnswer } from '@/lib/types';
@@ -131,13 +133,19 @@ export function WorkerHome() {
   const [, navigate] = useLocation();
   const search = useSearch();
   const { state, actions, online } = usePilot();
-  const { session } = useSession();
+  const { session, user } = useSession();
+  const { roleStatus } = useAuth();
   const { lang, t } = useI18n();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const {
     activeLive, hasLiveProfile, profileLoading, uid, profile: p, applications, appsMap: myApps, savedIds, usageToday,
   } = useWorkerLiveState();
+  const identity = resolveAccountIdentity({
+    user,
+    roleStatus: roleStatus.workerProfile ? roleStatus : { ...roleStatus, workerProfile: p },
+    lang,
+  });
 
   const urlParams = useMemo(() => new URLSearchParams(search), [search]);
   const urlCityParam = urlParams.get('city');
@@ -273,8 +281,8 @@ export function WorkerHome() {
         {session && hasLiveProfile && !profileLoading && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
             <div>
-              <p className="text-xs font-semibold text-primary">
-                {t('namasteWord')}{p.first_name ? `, ${p.first_name}` : ''}
+              <p className="text-xs font-semibold text-primary truncate max-w-[280px] sm:max-w-md" data-testid="text-worker-greeting">
+                {t('namasteWord')}{!identity.isFallback ? `, ${identity.displayName}` : ''}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">

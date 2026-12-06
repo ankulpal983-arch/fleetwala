@@ -39,9 +39,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastUserIdRef = useRef<string | null>(null);
 
   const refreshRole = useCallback(async (): Promise<UserRoleStatus> => {
+    const expectedUid = lastUserIdRef.current;
     try {
       const res = await resolveUserRoleStatus();
-      setRoleStatus(res);
+      if (lastUserIdRef.current === expectedUid) {
+        setRoleStatus(res);
+      }
       return res;
     } catch (err: any) {
       console.warn('[AuthProvider] Failed to resolve role status:', err);

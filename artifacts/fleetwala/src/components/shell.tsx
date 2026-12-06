@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/co
 import { useQuery } from '@tanstack/react-query';
 import { usePilot } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAccountIdentity } from '@/lib/identity';
 import { loadSavedAnonLocation } from '@/lib/locations';
 import { liveMode } from '@/lib/supabase';
 import { getLiveNotifications, getLiveWorkerProfile } from '@/lib/repo';
@@ -94,6 +95,17 @@ export function Shell({ children }: { children: ReactNode }) {
     staleTime: 60_000,
   });
 
+  const effectiveRoleStatus =
+    !roleStatus.isEmployer && !roleStatus.isAdmin && liveProfile
+      ? { ...roleStatus, workerProfile: liveProfile }
+      : roleStatus;
+
+  const identity = resolveAccountIdentity({
+    user,
+    roleStatus: effectiveRoleStatus,
+    lang,
+  });
+
   const unread = liveMode && session
     ? (liveNotices ?? []).filter((n) => !n.read).length
     : state.notifications.filter((n) => !n.read).length;
@@ -155,7 +167,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="min-h-[100dvh] bg-background">
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-40 border-b bg-card/95 pt-[env(safe-area-inset-top)] backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-2 px-3 md:px-4">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-1.5 px-2 sm:gap-2 sm:px-3 md:px-4">
           <Wordmark />
 
           {ws === 'worker' && (
@@ -181,7 +193,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </span>
           )}
 
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 md:gap-2">
             {!online && (
               <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive" data-testid="status-offline">
                 <WifiOff className="h-3.5 w-3.5" /><span className="hidden sm:inline">Offline</span>
@@ -194,7 +206,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <Link
                 href={ws === 'employer' ? '/employer/notifications' : '/notifications'}
                 aria-label={`${t('navNotifications')}, ${unread}`}
-                className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-muted"
+                className="relative hidden min-[360px]:flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full hover:bg-muted"
                 data-testid="link-notifications"
               >
                 <Bell className="h-4.5 w-4.5" />
@@ -209,21 +221,63 @@ export function Shell({ children }: { children: ReactNode }) {
             {session ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-8 sm:h-9 shrink-0 gap-1 sm:gap-1.5 px-2 sm:px-3 whitespace-nowrap text-xs font-semibold" data-testid="button-account-menu">
-                    <UserRound className="h-4 w-4 text-primary" />
-                    <span className="hidden md:inline max-w-[150px] truncate font-medium">{user?.email || user?.phone || 'Account'}</span>
-                    <span className="hidden sm:inline-flex items-center rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
-                      {roleStatus.isAdmin ? 'Admin' : roleStatus.isEmployer ? 'Employer' : 'Worker'}
+                  <Button variant="outline" size="sm" className="h-8 sm:h-9 min-w-0 shrink-0 gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 whitespace-nowrap text-xs font-semibold max-w-[92px] min-[370px]:max-w-[128px] sm:max-w-[260px]" data-testid="button-account-menu">
+                    {identity.avatarUrl ? (
+                      <img
+                        src={identity.avatarUrl}
+                        alt=""
+                        className="h-5 w-5 shrink-0 rounded-full object-cover border border-border"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[10px] font-bold text-primary"
+                        data-testid="avatar-header-initials"
+                      >
+                        {identity.initials}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate font-medium" data-testid="text-header-account-name">
+                      {identity.displayName}
                     </span>
-                    <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                    <span className="hidden md:inline-flex items-center rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-primary">
+                      {identity.roleSubtitle}
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64" data-testid="menu-account-dropdown">
-                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                    <strong className="text-foreground">{user?.email || user?.phone || 'Account'}</strong><br />
-                    <span className="text-[11px] text-muted-foreground">
-                      {roleStatus.isAdmin ? 'Platform Administrator' : roleStatus.isEmployer ? 'Employer Organization' : 'Delivery Partner'}
-                    </span>
+                  <DropdownMenuLabel className="p-3 font-normal">
+                    <div className="flex items-start gap-2.5">
+                      {identity.avatarUrl ? (
+                        <img
+                          src={identity.avatarUrl}
+                          alt=""
+                          className="h-9 w-9 shrink-0 rounded-full object-cover border border-border"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-bold text-primary"
+                          data-testid="avatar-dropdown-initials"
+                        >
+                          {identity.initials}
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <strong className="block break-words text-sm font-semibold leading-snug text-foreground" data-testid="text-dropdown-account-name">
+                          {identity.displayName}
+                        </strong>
+                        <span className="block text-[11px] font-medium text-primary" data-testid="text-dropdown-role-subtitle">
+                          {identity.roleSubtitle}
+                        </span>
+                        {identity.organizationName && (
+                          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground" data-testid="text-dropdown-org-name">
+                            {identity.organizationName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   {nav.slice(0, 6).map((item) => (

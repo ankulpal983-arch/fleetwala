@@ -36,6 +36,7 @@ import type { AppStatus, Application, Interview, Notice, Thread, WorkerProfile }
 import { MobileOtpForm } from '@/components/mobile-otp-form';
 import { type AuthCapabilities, fetchAuthCapabilities, liveMode, useSession } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
+import { resolveAccountIdentity } from '@/lib/identity';
 import {
   getLiveApplications, getLiveConversations, getLiveNotifications,
   getLiveWorkerInterviews, getLiveWorkerInvitations, getLiveWorkerProfile,
@@ -712,7 +713,12 @@ export function Notifications() {
 }
 
 const profileSchema = z.object({
-  first_name: z.string().trim().min(2, 'At least 2 letters').max(30).regex(/^[A-Za-z\s.'-]+$/, 'Letters only'),
+  first_name: z
+    .string()
+    .trim()
+    .min(2, 'At least 2 characters')
+    .max(60, 'Max 60 characters')
+    .regex(/^[\p{L}\p{M}\s.'-]+$/u, 'Letters only'),
   city: z.string().min(1, 'Choose a city'),
   area: z.string().min(1, 'Choose an area'),
   experience: z.string().min(1, 'Choose experience'),
@@ -731,6 +737,7 @@ type ProfileForm = z.infer<typeof profileSchema>;
 export function Profile() {
   const { state, actions } = usePilot();
   const { session } = useSession();
+  const { refreshRole } = useAuth();
   const { lang } = useI18n();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -759,7 +766,7 @@ export function Profile() {
       getLiveWorkerProfile().then((p) => {
         if (!p) return;
         const normalized: ProfileForm = {
-          first_name: p.first_name || '',
+          first_name: p.full_name || p.first_name || '',
           city: p.city || 'Delhi NCR',
           area: p.area || '',
           experience: p.experience || 'Fresher',
@@ -790,11 +797,12 @@ export function Profile() {
     if (liveMode && session) {
       const res = await saveLiveWorkerProfileV2(payload);
       if (res.ok) {
-        setLoadedProfile((prev) => ({ ...prev, ...payload }));
+        setLoadedProfile((prev) => ({ ...prev, ...payload, full_name: v.first_name }));
         actions.updateProfile(payload);
         form.reset(v);
         queryClient.invalidateQueries({ queryKey: ['worker-profile', session.user?.id] });
         queryClient.invalidateQueries({ queryKey: ['live-candidates'] });
+        await refreshRole();
         toast({ title: 'Profile saved', description: 'Your delivery worker profile is updated.' });
       } else {
         toast({ title: 'Failed to save profile', description: res.error, variant: 'destructive' });
@@ -1002,6 +1010,12 @@ export function SettingsPage() {
     staleTime: 60_000,
   });
 
+  const identity = resolveAccountIdentity({
+    user,
+    roleStatus: liveWorkerProfile ? { ...roleStatus, workerProfile: liveWorkerProfile } : roleStatus,
+    lang,
+  });
+
   const isDiscoverable = liveMode && session
     ? Boolean(liveWorkerProfile?.discoverable)
     : Boolean(state.profile.discoverable);
@@ -1068,14 +1082,21 @@ export function SettingsPage() {
       {session && (
         <section className="rounded-2xl border bg-card p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <UserRound className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="font-bold text-sm">{user?.email || user?.phone || 'Signed-in user'}</p>
+            {identity.avatarUrl ? (
+              <img src={identity.avatarUrl} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover border" />
+            ) : (
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">
+                {identity.initials}
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="font-bold text-sm truncate" data-testid="text-settings-account-name">{identity.displayName}</p>
               <p className="text-xs text-muted-foreground">
-                Verified Role: <span className="font-semibold text-foreground capitalize">{roleStatus.isAdmin ? 'Administrator' : roleStatus.isEmployer ? 'Employer' : 'Worker'}</span>
+                Verified Role: <span className="font-semibold text-foreground">{identity.roleSubtitle}</span>
               </p>
+              {user?.email && (
+                <p className="mt-0.5 text-[11px] text-muted-foreground truncate">Email: <span className="text-foreground">{user.email}</span></p>
+              )}
               {user?.phone && (
                 <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal" data-testid="badge-mobile-verified">
                   <ShieldCheck className="h-3 w-3" /> {user.phone} · {t('mobileVerifiedBadge')}

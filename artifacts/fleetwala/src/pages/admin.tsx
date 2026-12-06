@@ -20,6 +20,9 @@ import { deliveryCategoryLabel, detectSuspiciousListingClaims } from '@/lib/taxo
 import { cn } from '@/lib/utils';
 import type { AuditEntry, Employer, EmployerStatus, Job, TicketStatus } from '@/lib/types';
 import { getSupabase, useSession } from '@/lib/supabase';
+import { useAuth } from '@/lib/auth-context';
+import { resolveAccountIdentity } from '@/lib/identity';
+import { useI18n } from '@/lib/i18n';
 import {
   adminReviewLiveEmployer, adminSetLiveJobState, adminUpdateLiveSupportTicket,
   checkIsLiveAdmin, getLiveAdminAuditLog, getLiveAdminEmployers, getLiveAdminJobs,
@@ -75,6 +78,9 @@ function AdminNote() {
 export function AdminOverview() {
   const { state } = usePilot();
   const { isAdmin, isLive } = useAdminAccess();
+  const { user, roleStatus } = useAuth();
+  const { lang } = useI18n();
+  const identity = resolveAccountIdentity({ user, roleStatus, lang });
   const [liveJobs, setLiveJobs] = useState<Job[] | null>(null);
   const [liveEmployers, setLiveEmployers] = useState<Employer[] | null>(null);
   const [liveAudit, setLiveAudit] = useState<AuditEntry[] | null>(null);
@@ -109,8 +115,8 @@ export function AdminOverview() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Trust & Operations"
-        title="Admin overview"
+        eyebrow={!identity.isFallback ? `${identity.displayName} · ${identity.roleSubtitle}` : 'Trust & Operations'}
+        title={!identity.isFallback ? `Welcome, ${identity.displayName}` : 'Admin overview'}
         description="Monitor employer KYC, fee-guarded job moderation, safety reports, billing state, and immutable audit logs."
         actions={
           <div className="flex flex-wrap gap-2">

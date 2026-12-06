@@ -120,6 +120,7 @@ export interface Interview {
 }
 
 export interface WorkerProfile {
+  full_name?: string;
   first_name: string;
   phone?: string;
   city: string;

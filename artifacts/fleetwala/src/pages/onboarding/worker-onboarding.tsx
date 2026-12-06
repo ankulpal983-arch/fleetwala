@@ -17,6 +17,7 @@ import { findNearestSupportedCity } from '@/lib/rules';
 import { DELIVERY_CATEGORIES, DELIVERY_MODES, EMPLOYMENT_TYPES } from '@/lib/taxonomy';
 import { useI18n } from '@/lib/i18n';
 import { useSession } from '@/lib/supabase';
+import { useAuth } from '@/lib/auth-context';
 import { getLiveWorkerProfile, saveLiveWorkerProfileV2 } from '@/lib/repo';
 import { useToast } from '@/hooks/use-toast';
 
@@ -38,6 +39,7 @@ const SHIFTS = ['Morning (6 AM – 2 PM)', 'Day (9 AM – 6 PM)', 'Evening (2 PM
 export function WorkerOnboardingPage() {
   const [, navigate] = useLocation();
   const { session, user } = useSession();
+  const { refreshRole } = useAuth();
   const { lang, setLang } = useI18n();
   const { toast } = useToast();
 
@@ -103,12 +105,12 @@ export function WorkerOnboardingPage() {
 
   useEffect(() => {
     if (user?.user_metadata?.full_name && !firstName) {
-      setFirstName(String(user.user_metadata.full_name).split(' ')[0] || '');
+      setFirstName(String(user.user_metadata.full_name));
     }
     if (session) {
       getLiveWorkerProfile().then((p) => {
         if (!p) return;
-        if (p.first_name) setFirstName(p.first_name);
+        if (p.full_name || p.first_name) setFirstName(p.full_name || p.first_name);
         if (p.city) setCity(p.city);
         if (p.area) setArea(p.area);
         if (p.pincode) setPincode(p.pincode);
@@ -245,6 +247,7 @@ export function WorkerOnboardingPage() {
       } catch {
         // ignore
       }
+      await refreshRole();
       toast({ title: 'Worker profile ready', description: 'Showing matched delivery jobs near your hub.' });
       navigate('/');
     } catch {

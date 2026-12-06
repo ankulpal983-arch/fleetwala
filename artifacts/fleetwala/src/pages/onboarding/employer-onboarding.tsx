@@ -11,7 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { LanguageSwitch, PilotChip, Wordmark } from '@/components/shell';
 import { ALL_CITIES } from '@/lib/locations';
 import { DELIVERY_CATEGORIES, EMPLOYER_BUSINESS_KINDS } from '@/lib/taxonomy';
-import { useSession } from '@/lib/supabase';
+import { getSupabase, useSession } from '@/lib/supabase';
+import { useAuth } from '@/lib/auth-context';
 import { getLiveEmployerOrg, registerLiveEmployer } from '@/lib/repo';
 import { cn } from '@/lib/utils';
 
@@ -22,6 +23,7 @@ const STEP_LABELS = ['Recruiter', 'Business Details', 'Hiring Scope', 'Verificat
 export function EmployerOnboardingPage() {
   const [, navigate] = useLocation();
   const { session, user } = useSession();
+  const { refreshRole } = useAuth();
 
   const [step, setStep] = useState(1);
   const [contactName, setContactName] = useState(user?.user_metadata?.full_name || '');
@@ -82,6 +84,10 @@ export function EmployerOnboardingPage() {
         setBusy(false);
         return;
       }
+      if (contactName.trim().length >= 2) {
+        await getSupabase()?.auth.updateUser({ data: { full_name: contactName.trim() } }).catch(() => undefined);
+      }
+      await refreshRole();
       navigate('/employer');
     } catch {
       setErrorMsg('Network error registering workspace. Please try again.');

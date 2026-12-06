@@ -295,7 +295,8 @@ export async function getLiveWorkerProfile(): Promise<WorkerProfile | null> {
     .maybeSingle();
 
   return {
-    first_name: data.full_name ? data.full_name.split(' ')[0] : '',
+    full_name: data.full_name || '',
+    first_name: data.full_name ? data.full_name.trim().split(/\s+/)[0] : '',
     phone: data.phone_e164 || undefined,
     city: data.city || '',
     state_name: data.state_name || undefined,
@@ -330,9 +331,14 @@ export async function saveLiveWorkerProfile(profile: Partial<WorkerProfile>): Pr
   const { data: { user } } = await c.auth.getUser();
   if (!user) return { ok: false, error: 'User not authenticated.' };
 
-  const fullName = (profile.first_name || user.user_metadata?.full_name || 'Worker').trim();
+  const explicitName = (profile.full_name || profile.first_name || '').trim();
+  const fullName = (explicitName || user.user_metadata?.full_name || 'Worker').trim();
   const expBand = toDbExperience(profile.experience);
   const vehType = toDbVehicle(profile.vehicle);
+
+  if (explicitName && explicitName.toLowerCase() !== 'worker') {
+    await c.auth.updateUser({ data: { full_name: explicitName } }).catch(() => undefined);
+  }
 
   // 1. Try atomic secure save_worker_profile RPC
   try {
