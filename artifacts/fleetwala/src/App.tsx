@@ -14,7 +14,7 @@ import { gate, releaseMisconfigured } from '@/lib/supabase';
 
 import { ProtectedAdminRoute, ProtectedEmployerRoute, ProtectedWorkerRoute } from '@/components/route-guards';
 import { FindJobs, JobDetail, SavedJobs, WorkerHome } from '@/pages/worker-jobs';
-import { LiveSetup, Welcome, Legal } from '@/pages/public';
+import { LiveSetup, PreproductionRestricted, Welcome, Legal } from '@/pages/public';
 
 const Applications = lazy(() => import('@/pages/worker-more').then((m) => ({ default: m.Applications })));
 const Interviews = lazy(() => import('@/pages/worker-more').then((m) => ({ default: m.Interviews })));
@@ -127,6 +127,7 @@ function RootIndexRoute() {
 
 function Router() {
   const [loc] = useLocation();
+  const { ready: authReady, session, roleStatus, logout } = useAuth();
   useEffect(() => {
     const titles: Record<string, string> = {
       '/': 'Find delivery jobs', '/worker': 'Worker dashboard', '/jobs': 'Search delivery jobs',
@@ -160,6 +161,26 @@ function Router() {
       'content', isIndexablePublicRoute(loc) ? 'index, follow' : 'noindex, nofollow',
     );
   }, [loc]);
+
+  const isLegalOrSupport =
+    loc === '/privacy' ||
+    loc === '/terms' ||
+    loc === '/support' ||
+    loc === '/contact' ||
+    loc === '/help' ||
+    loc === '/faq' ||
+    loc.startsWith('/legal');
+
+  if (
+    authReady &&
+    session &&
+    !roleStatus.isAdmin &&
+    !roleStatus.preproductionAuthorized &&
+    !isLegalOrSupport &&
+    loc !== '/auth/callback'
+  ) {
+    return <PreproductionRestricted onSignOut={logout} />;
+  }
 
   if (isPublic(loc)) {
     return (

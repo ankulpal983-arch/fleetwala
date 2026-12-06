@@ -1165,3 +1165,31 @@ export function LiveSetup() {
     </div>
   );
 }
+
+export function PreproductionRestricted({ onSignOut }: { onSignOut: () => Promise<void> | void }) {
+  return (
+    <div className="flex min-h-[100dvh] items-center justify-center p-4 bg-muted/20">
+      <div className="max-w-lg rounded-2xl border-2 border-foreground bg-card p-8 shadow-sm" data-testid="screen-preprod-restricted">
+        <Wordmark />
+        <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
+          <Lock className="h-3.5 w-3.5" /> Controlled Pre-Production Preview
+        </div>
+        <h1 className="mt-4 text-2xl sm:text-3xl font-extrabold">Access restricted to approved testers</h1>
+        <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
+          FleetWala V2 is currently running in private pre-production verification mode. Only approved reviewer and administrator accounts can access delivery jobs, profiles, and hiring workflows right now.
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <Button onClick={() => { void onSignOut(); }} data-testid="button-preprod-signout">
+            Sign out
+          </Button>
+          <Link href="/support" className="inline-flex h-10 items-center rounded-md border px-4 text-sm font-medium hover:bg-muted">
+            Contact support
+          </Link>
+          <Link href="/privacy" className="inline-flex h-10 items-center rounded-md border px-4 text-sm font-medium hover:bg-muted">
+            Privacy policy
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

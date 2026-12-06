@@ -269,6 +269,49 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
       }
     }
 
+    // Controlled Pre-Production SMS allowlist check BEFORE consuming any quota or credit
+    const envAllowlist = new Set(
+      (env.PREPRODUCTION_ALLOWED_PHONES ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter((value) => INDIAN_E164_RX.test(value)),
+    );
+    const envAllowlistOnly = env.PREPRODUCTION_SMS_ALLOWLIST_ONLY === "true";
+    let dbAllowlist: { restricted: boolean; allowed: boolean } | null = null;
+    if (securityStore.checkPreproductionSmsAllowlist) {
+      try {
+        dbAllowlist = await securityStore.checkPreproductionSmsAllowlist(normalizedPhone);
+      } catch (err) {
+        logger.error(
+          { err, phone: maskPhone(normalizedPhone) },
+          "Pre-production SMS allowlist lookup unavailable; failing closed",
+        );
+        res.status(503).json({
+          error: {
+            http_code: 503,
+            message: "Pre-production SMS allowlist verification is temporarily unavailable.",
+          },
+        });
+        return;
+      }
+    }
+
+    const preprodRestricted = Boolean(dbAllowlist?.restricted) || envAllowlistOnly;
+    const preprodAllowed = Boolean(dbAllowlist?.allowed) || envAllowlist.has(normalizedPhone);
+    if (preprodRestricted && !preprodAllowed) {
+      logger.warn(
+        { phone: maskPhone(normalizedPhone), mode: caps.mode },
+        "Blocked SMS OTP dispatch for non-allowlisted mobile in pre-production restricted mode",
+      );
+      res.status(403).json({
+        error: {
+          http_code: 403,
+          message: "Pre-production SMS OTP is restricted to approved tester mobile numbers.",
+        },
+      });
+      return;
+    }
+
     const cooldownSeconds = positiveIntEnv(env.SMS_RESEND_COOLDOWN_SECONDS, DEFAULT_COOLDOWN_SECONDS);
     const maxPerPhoneHour = positiveIntEnv(env.MAX_SMS_PER_PHONE_PER_HOUR, DEFAULT_MAX_PER_PHONE_HOUR);
     const maxPerPhoneDay = positiveIntEnv(env.MAX_SMS_PER_PHONE_PER_DAY, DEFAULT_MAX_PER_PHONE_DAY);

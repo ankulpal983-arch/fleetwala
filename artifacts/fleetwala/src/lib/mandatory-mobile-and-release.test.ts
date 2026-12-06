@@ -114,4 +114,43 @@ describe('Mandatory Verified Mobile & Pre-Production Release Hardening', () => {
     const { error: modeErr } = await anonClient.rpc('admin_set_preproduction_mode', { p_restricted: true, p_note: 'test' });
     assert.notEqual(modeErr, null, 'Anon cannot toggle preproduction mode');
   });
+
+  it('7. Migration 032 closes read/RPC/SMS preproduction bypasses and UI renders PreproductionRestricted gate', () => {
+    const mig032 = readSrc('../../supabase/migrations/032_preproduction_complete_isolation_and_sms_allowlist.sql');
+    assert.ok(mig032.includes('create or replace function public.is_sms_phone_allowlisted'));
+    assert.ok(mig032.includes('as restrictive for all to anon, authenticated using (public.is_preproduction_authorized())'));
+
+    for (const fnName of [
+      'get_public_published_jobs',
+      'get_public_published_jobs_v2',
+      'discover_workers',
+      'discover_candidates',
+      'get_current_employer_org',
+      'get_employer_applicants',
+      'get_worker_applications',
+      'get_user_conversations',
+      'get_worker_candidate_invitations',
+      'get_employer_candidate_invitations',
+      'manage_employer_team_member',
+      'mark_notification_read',
+      'mark_all_notifications_read',
+      'report_entity',
+      'update_interview_outcome',
+      'set_application_status',
+    ]) {
+      assert.ok(mig032.includes(`create or replace function public.${fnName}`), `Expected Migration 032 to harden ${fnName}`);
+    }
+
+    const appSrc = readSrc('src/App.tsx');
+    assert.ok(appSrc.includes('PreproductionRestricted'));
+    assert.ok(appSrc.includes('roleStatus.preproductionAuthorized'));
+
+    const hookSrc = readSrc('../api-server/src/routes/sms-hook.ts');
+    assert.ok(hookSrc.includes('checkPreproductionSmsAllowlist'));
+    assert.ok(hookSrc.includes('PREPRODUCTION_SMS_ALLOWLIST_ONLY'));
+    assert.ok(
+      hookSrc.indexOf('checkPreproductionSmsAllowlist') < hookSrc.indexOf('securityStore.reserveSlot'),
+      'SMS allowlist check must run strictly before reserveSlot()',
+    );
+  });
 });

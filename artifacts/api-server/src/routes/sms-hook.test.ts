@@ -739,3 +739,121 @@ test("ConnectOTP adapter contract + verifyStandardWebhookSignature", async () =>
     false,
   );
 });
+
+test("Pre-production SMS allowlist blocks unauthorized phones before quota/credit consumption and fails closed on store error", async () => {
+  const nowMs = 1_760_500_000_000;
+  let upstreamCalls = 0;
+
+  // 1. ENV allowlist mode (simulating Render connectotp_live with PREPRODUCTION_SMS_ALLOWLIST_ONLY=true)
+  const restrictedStore = new InMemoryTestSecurityStore();
+  const prodRestrictedEnv: NodeJS.ProcessEnv = {
+    NODE_ENV: "production",
+    SUPABASE_URL: "https://example-hosted.supabase.co",
+    ENABLE_PHONE_AUTH: "true",
+    SMS_PROVIDER: "connectotp",
+    CONNECTOTP_MODE: "live",
+    ALLOW_SIMULATED_SMS_TEST_MODE: "false",
+    CONNECTOTP_SECRET_KEY: "sk_live_preprod_test_key",
+    SUPABASE_AUTH_SMS_HOOK_SECRET: DEV_HOOK_SECRET,
+    PREPRODUCTION_SMS_ALLOWLIST_ONLY: "true",
+    PREPRODUCTION_ALLOWED_PHONES: "+919876543210",
+    SMS_RESEND_COOLDOWN_SECONDS: "30",
+    MAX_SMS_PER_PHONE_PER_HOUR: "5",
+    MAX_SMS_PER_PHONE_PER_DAY: "10",
+    MAX_SMS_PER_DAY: "20",
+  };
+
+  await withHookServer(
+    prodRestrictedEnv,
+    async () => {
+      upstreamCalls += 1;
+      return new Response(JSON.stringify({ id: `preprod_${upstreamCalls}`, status: "queued" }), { status: 202 });
+    },
+    () => nowMs,
+    restrictedStore,
+    async (baseUrl) => {
+      const deniedBody = JSON.stringify({ user: { phone: "+919876500099" }, sms: { otp: "112233" } });
+      const deniedRes = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: deniedBody,
+          webhookId: "wh_preprod_denied_1",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: deniedBody,
+      });
+      assert.equal(deniedRes.status, 403);
+      assert.equal(upstreamCalls, 0);
+
+      const allowedBody = JSON.stringify({ user: { phone: "+919876543210" }, sms: { otp: "445566" } });
+      const allowedRes = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: allowedBody,
+          webhookId: "wh_preprod_allowed_1",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: allowedBody,
+      });
+      assert.equal(allowedRes.status, 200);
+      assert.equal(upstreamCalls, 1);
+    },
+  );
+
+  // 2. Database allowlist lookup returning restricted=true, allowed=false -> 403; throwing error -> 503 fail-closed
+  const dbStore: SmsSecurityStore = new InMemoryTestSecurityStore();
+  let simulateDbDown = false;
+  dbStore.checkPreproductionSmsAllowlist = async (phone: string) => {
+    if (simulateDbDown) {
+      throw new Error("Simulated Postgres connection failure");
+    }
+    return { restricted: true, allowed: phone === "+919876543210" };
+  };
+
+  const baseLiveEnv: NodeJS.ProcessEnv = {
+    ...prodRestrictedEnv,
+    PREPRODUCTION_SMS_ALLOWLIST_ONLY: "false",
+    PREPRODUCTION_ALLOWED_PHONES: "",
+  };
+
+  await withHookServer(
+    baseLiveEnv,
+    async () => {
+      upstreamCalls += 1;
+      return new Response(JSON.stringify({ id: `db_preprod_${upstreamCalls}`, status: "queued" }), { status: 202 });
+    },
+    () => nowMs,
+    dbStore,
+    async (baseUrl) => {
+      const unapprovedBody = JSON.stringify({ user: { phone: "+919876500088" }, sms: { otp: "998877" } });
+      const r403 = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: unapprovedBody,
+          webhookId: "wh_db_preprod_denied",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: unapprovedBody,
+      });
+      assert.equal(r403.status, 403);
+      assert.equal(upstreamCalls, 1);
+
+      simulateDbDown = true;
+      const r503 = await fetch(`${baseUrl}/auth/sms-hook`, {
+        method: "POST",
+        headers: signWebhookPayload({
+          rawBody: unapprovedBody,
+          webhookId: "wh_db_preprod_down",
+          timestampSec: Math.floor(nowMs / 1000),
+          secret: DEV_HOOK_SECRET,
+        }),
+        body: unapprovedBody,
+      });
+      assert.equal(r503.status, 503);
+      assert.equal(upstreamCalls, 1);
+    },
+  );
+});

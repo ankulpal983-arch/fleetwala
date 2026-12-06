@@ -62,9 +62,15 @@ export interface FinalizeSmsEventInput {
   httpStatus?: number;
 }
 
+export interface PreproductionSmsAllowlistResult {
+  restricted: boolean;
+  allowed: boolean;
+}
+
 export interface SmsSecurityStore {
   reserveSlot(input: ReserveSmsSlotInput): Promise<ReserveSmsSlotResult>;
   finalizeEvent(input: FinalizeSmsEventInput): Promise<void>;
+  checkPreproductionSmsAllowlist?(phone: string): Promise<PreproductionSmsAllowlistResult>;
 }
 
 /**
@@ -141,6 +147,22 @@ export class PostgresSmsSecurityStore implements SmsSecurityStore {
         input.httpStatus ?? null,
       ],
     );
+  }
+
+  async checkPreproductionSmsAllowlist(phone: string): Promise<PreproductionSmsAllowlistResult> {
+    const pool = await getDbPool();
+    const { rows } = await pool.query<{ restricted: boolean; allowed: boolean }>(
+      `select restricted, allowed from public.is_sms_phone_allowlisted($1)`,
+      [phone],
+    );
+    const row = rows[0];
+    if (!row) {
+      return { restricted: true, allowed: false };
+    }
+    return {
+      restricted: Boolean(row.restricted),
+      allowed: Boolean(row.allowed),
+    };
   }
 }
 
