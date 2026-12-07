@@ -17,6 +17,7 @@ export interface SmsDispatchResult {
   simulated: boolean;
   messageId?: string;
   httpStatus?: number;
+  upstreamStatusCode?: number;
   errorMessage?: string;
 }
 
@@ -32,6 +33,8 @@ export const CONNECTOTP_ENDPOINT = "https://api.connectotp.com/v1/otp";
 export const DEFAULT_CONNECTOTP_VALID_MINUTES = 10;
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 8000;
 const SINGLE_INDIAN_E164_RX = /^\+91[6-9]\d{9}$/;
+const VALID_CONNECTOTP_KEY_FORMAT_RX = /^sk_(?:test|live)_[A-Za-z0-9_-]{8,}$/;
+const UI_PASTE_ARTIFACT_SUFFIX_RX = /(?:CopyDone|DoneCopy)$/i;
 
 export function isConnectOtpTestKey(secretKey?: string | null): boolean {
   return Boolean(secretKey && secretKey.trim().startsWith("sk_test_"));
@@ -76,6 +79,13 @@ export function validateConnectOtpKeyForEnv(
 
   if (!isTestKey && !isLiveKey) {
     return { ok: false, reason: "CONNECTOTP_SECRET_KEY must start with sk_test_ or sk_live_" };
+  }
+
+  if (!VALID_CONNECTOTP_KEY_FORMAT_RX.test(key) || UI_PASTE_ARTIFACT_SUFFIX_RX.test(key)) {
+    return {
+      ok: false,
+      reason: "CONNECTOTP_SECRET_KEY format is invalid (contains trailing UI copy artifact or unexpected characters)",
+    };
   }
 
   if (isTestKey) {
@@ -220,6 +230,7 @@ export async function dispatchViaConnectOtp(opts: {
         status: "rejected",
         simulated: validation.mode === "test",
         httpStatus: response.status === 429 ? 429 : 502,
+        upstreamStatusCode: response.status,
         errorMessage: upstreamMsg,
       };
     }
@@ -235,6 +246,7 @@ export async function dispatchViaConnectOtp(opts: {
       simulated,
       messageId,
       httpStatus: response.status,
+      upstreamStatusCode: response.status,
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";

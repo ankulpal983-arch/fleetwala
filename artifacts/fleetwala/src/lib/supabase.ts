@@ -92,16 +92,119 @@ const notConfigured: AuthResult = {
   error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.',
 };
 
+function resolveAuthUiLang(explicitLang?: 'en' | 'hi'): 'en' | 'hi' {
+  if (explicitLang === 'en' || explicitLang === 'hi') return explicitLang;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage.getItem('fleetwala.lang.v2') === 'hi') {
+      return 'hi';
+    }
+  } catch {}
+  return 'en';
+}
+
 /**
  * Maps Supabase GoTrue raw error codes and messages into human-friendly, actionable feedback.
- * Specifically prevents cryptic rate limit crashes (e.g. over_email_send_rate_limit).
+ * Prevents raw hook codes ("Unexpected status code returned from hook: 502/403") from reaching users.
  */
-export function formatAuthError(error: { code?: string; message: string; status?: number } | string | null | undefined): string {
-  if (!error) return 'An unexpected error occurred. Please try again.';
+export function formatAuthError(
+  error: { code?: string; message: string; status?: number } | string | null | undefined,
+  explicitLang?: 'en' | 'hi',
+): string {
+  const uiLang = resolveAuthUiLang(explicitLang);
+  if (!error) {
+    return uiLang === 'hi'
+      ? 'कुछ तकनीकी समस्या हुई। कृपया पुनः प्रयास करें।'
+      : 'An unexpected error occurred. Please try again.';
+  }
   const rawMsg = typeof error === 'string' ? error : error.message || '';
   const code = (typeof error === 'object' && error?.code ? error.code : '').toLowerCase();
   const status = typeof error === 'object' && error?.status ? error.status : 0;
   const lowerMsg = rawMsg.toLowerCase();
+
+  // Pre-production tester allowlist rejection (hook 403)
+  if (
+    lowerMsg.includes('returned from hook: 403') ||
+    lowerMsg.includes('hook: 403') ||
+    lowerMsg.includes('approved tester') ||
+    lowerMsg.includes('pre-production sms otp') ||
+    lowerMsg.includes('controlled live sms testing')
+  ) {
+    return uiLang === 'hi'
+      ? 'यह मोबाइल नंबर अभी प्री-प्रोडक्शन टेस्टिंग के लिए स्वीकृत नहीं है। कृपया अपना स्वीकृत मोबाइल नंबर उपयोग करें या Google अथवा ईमेल से साइन इन करें।'
+      : 'This mobile number is not approved for pre-production testing yet. Please use your approved tester number or sign in with Google or Email.';
+  }
+
+  // SMS OTP resend cooldown
+  if (
+    code === 'over_sms_send_rate_limit' ||
+    lowerMsg.includes('sms rate limit') ||
+    lowerMsg.includes('wait before requesting another verification code') ||
+    lowerMsg.includes('cooldown') ||
+    (lowerMsg.includes('security purposes') && lowerMsg.includes('seconds'))
+  ) {
+    return uiLang === 'hi'
+      ? 'कृपया नया OTP कोड मांगने से पहले 30 सेकंड प्रतीक्षा करें।'
+      : 'Please wait 30 seconds before requesting another OTP code.';
+  }
+
+  // SMS OTP hourly / daily / cumulative quota limit (hook 429)
+  if (
+    lowerMsg.includes('returned from hook: 429') ||
+    lowerMsg.includes('hook: 429') ||
+    lowerMsg.includes('hourly otp limit') ||
+    lowerMsg.includes('daily otp limit') ||
+    lowerMsg.includes('budget') ||
+    lowerMsg.includes('quota')
+  ) {
+    return uiLang === 'hi'
+      ? 'OTP अनुरोध सीमा अभी समाप्त हो गई है। कृपया कुछ समय बाद पुनः प्रयास करें या Google अथवा ईमेल से साइन इन करें।'
+      : 'OTP request limit reached for now. Please try again later or sign in with Google or Email.';
+  }
+
+  // Invalid Indian mobile number (hook 400 / GoTrue phone validation)
+  if (
+    lowerMsg.includes('returned from hook: 400') ||
+    lowerMsg.includes('hook: 400') ||
+    lowerMsg.includes('valid indian mobile') ||
+    lowerMsg.includes('invalid phone') ||
+    lowerMsg.includes('phone_not_allowed') ||
+    lowerMsg.includes('unable to validate phone')
+  ) {
+    return uiLang === 'hi'
+      ? 'कृपया 6, 7, 8 या 9 से शुरू होने वाला मान्य 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।'
+      : 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.';
+  }
+
+  // Network / timeout error while calling Auth or Hook
+  if (
+    lowerMsg.includes('failed to fetch') ||
+    lowerMsg.includes('networkerror') ||
+    lowerMsg.includes('network request failed') ||
+    lowerMsg.includes('fetch failed') ||
+    lowerMsg.includes('load failed') ||
+    lowerMsg.includes('econnrefused') ||
+    lowerMsg.includes('timed out')
+  ) {
+    return uiLang === 'hi'
+      ? 'OTP सेवा से जुड़ने में नेटवर्क त्रुटि हुई। कृपया अपना इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें।'
+      : 'Network error while contacting the OTP service. Check your connection and try again.';
+  }
+
+  // SMS provider disabled or upstream hook send failure (502 / 503 / 504 / 500 or raw GoTrue hook error)
+  if (
+    code === 'sms_send_failed' ||
+    code === 'otp_disabled' ||
+    code === 'phone_provider_disabled' ||
+    lowerMsg.includes('sms_send_failed') ||
+    lowerMsg.includes('phone logins are disabled') ||
+    lowerMsg.includes('returned from hook') ||
+    lowerMsg.includes('upstream sms delivery') ||
+    lowerMsg.includes('security controls unavailable')
+  ) {
+    return uiLang === 'hi'
+      ? 'SMS डिलीवरी अभी अस्थायी रूप से उपलब्ध नहीं है। कृपया कुछ मिनट बाद पुनः प्रयास करें या Google अथवा ईमेल से साइन इन करें।'
+      : 'SMS delivery is temporarily unavailable right now. Please try again in a few minutes or sign in with Google or Email.';
+  }
 
   // Rate limiting (HTTP 429 / over_email_send_rate_limit)
   if (
@@ -121,26 +224,6 @@ export function formatAuthError(error: { code?: string; message: string; status?
     lowerMsg.includes('unsupported provider')
   ) {
     return 'This sign-in provider is not yet enabled in your Supabase project. Please use email registration or configure credentials in the Supabase dashboard.';
-  }
-
-  // SMS OTP rate limit / cooldown
-  if (
-    code === 'over_sms_send_rate_limit' ||
-    lowerMsg.includes('sms rate limit') ||
-    (lowerMsg.includes('security purposes') && lowerMsg.includes('seconds'))
-  ) {
-    return 'Too many OTP requests. Please wait 30 seconds before requesting another code.';
-  }
-
-  // SMS provider disabled or send failure
-  if (
-    code === 'sms_send_failed' ||
-    code === 'otp_disabled' ||
-    code === 'phone_provider_disabled' ||
-    lowerMsg.includes('sms_send_failed') ||
-    lowerMsg.includes('phone logins are disabled')
-  ) {
-    return 'Mobile OTP service is temporarily unavailable. Please use Google or Email sign-in.';
   }
 
   // Expired or invalid OTP
@@ -369,12 +452,20 @@ export async function fetchAuthCapabilities(): Promise<AuthCapabilities> {
 export async function sendPhoneOtp(
   phone: string,
   role?: 'worker' | 'employer',
+  lang?: 'en' | 'hi',
 ): Promise<AuthResult> {
+  const uiLang = resolveAuthUiLang(lang);
   const c = getSupabase();
   if (!c) return notConfigured;
   const e164 = normalizeIndianPhone(phone);
   if (!e164) {
-    return { ok: false, error: 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.' };
+    return {
+      ok: false,
+      error:
+        uiLang === 'hi'
+          ? 'कृपया 6, 7, 8 या 9 से शुरू होने वाला मान्य 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।'
+          : 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.',
+    };
   }
   const { error } = await c.auth.signInWithOtp({
     phone: e164,
@@ -384,24 +475,36 @@ export async function sendPhoneOtp(
       data: role ? { role } : undefined,
     },
   });
-  return error ? { ok: false, error: formatAuthError(error) } : { ok: true };
+  return error ? { ok: false, error: formatAuthError(error, uiLang) } : { ok: true };
 }
 
-export async function verifyPhoneOtp(phone: string, token: string): Promise<AuthResult> {
+export async function verifyPhoneOtp(phone: string, token: string, lang?: 'en' | 'hi'): Promise<AuthResult> {
+  const uiLang = resolveAuthUiLang(lang);
   const c = getSupabase();
   if (!c) return notConfigured;
   const e164 = normalizeIndianPhone(phone);
-  if (!e164) return { ok: false, error: 'Phone number is invalid.' };
+  if (!e164) {
+    return {
+      ok: false,
+      error:
+        uiLang === 'hi'
+          ? 'कृपया मान्य 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।'
+          : 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.',
+    };
+  }
   const cleanToken = token.replace(/\D/g, '');
   if (!/^\d{6}$/.test(cleanToken)) {
-    return { ok: false, error: 'Enter the 6-digit code sent by SMS.' };
+    return {
+      ok: false,
+      error: uiLang === 'hi' ? 'SMS में प्राप्त 6 अंकों का OTP दर्ज करें।' : 'Enter the 6-digit code sent by SMS.',
+    };
   }
   const { data, error } = await c.auth.verifyOtp({
     phone: e164,
     token: cleanToken,
     type: 'sms',
   });
-  if (error) return { ok: false, error: formatAuthError(error) };
+  if (error) return { ok: false, error: formatAuthError(error, uiLang) };
   return { ok: true, user: data.user ?? undefined, session: data.session ?? undefined };
 }
 
@@ -409,32 +512,51 @@ export async function verifyPhoneOtp(phone: string, token: string): Promise<Auth
  * Link and verify an Indian mobile number on an already signed-in account
  * (e.g. a user who signed in with Google or Email first).
  */
-export async function requestPhoneLinkOtp(phone: string): Promise<AuthResult> {
+export async function requestPhoneLinkOtp(phone: string, lang?: 'en' | 'hi'): Promise<AuthResult> {
+  const uiLang = resolveAuthUiLang(lang);
   const c = getSupabase();
   if (!c) return notConfigured;
   const e164 = normalizeIndianPhone(phone);
   if (!e164) {
-    return { ok: false, error: 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.' };
+    return {
+      ok: false,
+      error:
+        uiLang === 'hi'
+          ? 'कृपया 6, 7, 8 या 9 से शुरू होने वाला मान्य 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।'
+          : 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.',
+    };
   }
   const { error } = await c.auth.updateUser({ phone: e164 });
-  return error ? { ok: false, error: formatAuthError(error) } : { ok: true };
+  return error ? { ok: false, error: formatAuthError(error, uiLang) } : { ok: true };
 }
 
-export async function verifyPhoneLinkOtp(phone: string, token: string): Promise<AuthResult> {
+export async function verifyPhoneLinkOtp(phone: string, token: string, lang?: 'en' | 'hi'): Promise<AuthResult> {
+  const uiLang = resolveAuthUiLang(lang);
   const c = getSupabase();
   if (!c) return notConfigured;
   const e164 = normalizeIndianPhone(phone);
-  if (!e164) return { ok: false, error: 'Phone number is invalid.' };
+  if (!e164) {
+    return {
+      ok: false,
+      error:
+        uiLang === 'hi'
+          ? 'कृपया मान्य 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।'
+          : 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.',
+    };
+  }
   const cleanToken = token.replace(/\D/g, '');
   if (!/^\d{6}$/.test(cleanToken)) {
-    return { ok: false, error: 'Enter the 6-digit code sent by SMS.' };
+    return {
+      ok: false,
+      error: uiLang === 'hi' ? 'SMS में प्राप्त 6 अंकों का OTP दर्ज करें।' : 'Enter the 6-digit code sent by SMS.',
+    };
   }
   const { data, error } = await c.auth.verifyOtp({
     phone: e164,
     token: cleanToken,
     type: 'phone_change',
   });
-  if (error) return { ok: false, error: formatAuthError(error) };
+  if (error) return { ok: false, error: formatAuthError(error, uiLang) };
   return { ok: true, user: data.user ?? undefined, session: data.session ?? undefined };
 }
 

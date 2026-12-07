@@ -217,6 +217,8 @@ const DICT = {
     verifyMobileActionCta: 'Verify Mobile Number',
     changeMobileCta: 'Change number',
     verifiedMobileConflict: 'This mobile number is already linked to another FleetWala account. Sign in directly with that mobile number or verify a different number. Existing accounts are never merged automatically.',
+    otpInvalidMobile: 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.',
+    otpNetworkError: 'Network error while contacting the OTP service. Check your connection and try again.',
   },
   hi: {
     navHome: 'होम',
@@ -424,6 +426,8 @@ const DICT = {
     verifyMobileActionCta: 'मोबाइल नंबर वेरिफाई करें',
     changeMobileCta: 'नंबर बदलें',
     verifiedMobileConflict: 'यह मोबाइल नंबर पहले से दूसरे FleetWala अकाउंट से जुड़ा है। कृपया उस मोबाइल नंबर से सीधे साइन इन करें या दूसरा नंबर वेरिफाई करें। मौजूदा खाते कभी अपने-आप मर्ज नहीं किए जाते।',
+    otpInvalidMobile: 'कृपया 6, 7, 8 या 9 से शुरू होने वाला मान्य 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।',
+    otpNetworkError: 'OTP सेवा से जुड़ने में नेटवर्क त्रुटि हुई। कृपया अपना इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें।',
   },
 } as const;
 

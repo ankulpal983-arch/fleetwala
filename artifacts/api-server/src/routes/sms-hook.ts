@@ -433,6 +433,9 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
 
     if (!result.ok) {
       const status = result.httpStatus ?? 502;
+      const sanitizedProviderError = result.errorMessage
+        ? result.errorMessage.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]").slice(0, 200)
+        : undefined;
       logger.error(
         {
           phone: maskPhone(normalizedPhone),
@@ -440,6 +443,8 @@ export function createSmsHookRouter(options: CreateSmsHookRouterOptions = {}): I
           deliveryStatus: result.status,
           simulated: result.simulated,
           upstreamStatus: status,
+          providerHttpStatus: result.upstreamStatusCode,
+          providerError: sanitizedProviderError,
         },
         "Upstream SMS provider rejected or failed OTP dispatch",
       );

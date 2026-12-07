@@ -31,7 +31,7 @@ export function MobileOtpForm({
   onSuccess,
   onError,
 }: MobileOtpFormProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [phoneDigits, setPhoneDigits] = useState('');
   const [otp, setOtp] = useState('');
@@ -54,7 +54,7 @@ export function MobileOtpForm({
     e?.preventDefault();
     onError?.(null);
     if (!isPhoneValid) {
-      onError?.('Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.');
+      onError?.(t('otpInvalidMobile'));
       return;
     }
 
@@ -62,8 +62,8 @@ export function MobileOtpForm({
     try {
       const res =
         mode === 'link'
-          ? await requestPhoneLinkOtp(cleanDigits)
-          : await sendPhoneOtp(cleanDigits, mode === 'signup' ? role : undefined);
+          ? await requestPhoneLinkOtp(cleanDigits, lang)
+          : await sendPhoneOtp(cleanDigits, mode === 'signup' ? role : undefined, lang);
       if (!res.ok) {
         onError?.(res.error);
         return;
@@ -73,7 +73,7 @@ export function MobileOtpForm({
       autoSubmittedRef.current = null;
       setCooldown(resendCooldownSeconds);
     } catch {
-      onError?.('Network error while requesting OTP. Please try again.');
+      onError?.(t('otpNetworkError'));
     } finally {
       setBusy(false);
     }
@@ -87,15 +87,15 @@ export function MobileOtpForm({
     try {
       const res =
         mode === 'link'
-          ? await verifyPhoneLinkOtp(cleanDigits, code)
-          : await verifyPhoneOtp(cleanDigits, code);
+          ? await verifyPhoneLinkOtp(cleanDigits, code, lang)
+          : await verifyPhoneOtp(cleanDigits, code, lang);
       if (!res.ok) {
         onError?.(res.error);
         return;
       }
       await onSuccess();
     } catch {
-      onError?.('Network error while verifying OTP. Please try again.');
+      onError?.(t('otpNetworkError'));
     } finally {
       setBusy(false);
     }

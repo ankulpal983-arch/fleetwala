@@ -34,9 +34,27 @@ test('INDIAN_MOBILE and normalizeIndianPhone enforce +91 6-9 start 10-digit numb
   assert.equal(normalizeIndianPhone('1234567890'), null);
 });
 
-test('formatAuthError maps SMS OTP error codes into clear user-facing guidance', () => {
+test('formatAuthError maps SMS OTP error codes into clear user-facing guidance in EN and HI without leaking raw hook codes', () => {
   assert.match(formatAuthError({ code: 'over_sms_send_rate_limit', message: 'rate limit' }), /30 seconds/i);
+  assert.match(formatAuthError({ code: 'over_sms_send_rate_limit', message: 'rate limit' }, 'hi'), /30 सेकंड/);
   assert.match(formatAuthError({ code: 'sms_send_failed', message: 'provider error' }), /temporarily unavailable/i);
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 502' }), /temporarily unavailable/i);
+  assert.equal(formatAuthError({ message: 'Unexpected status code returned from hook: 502' }).includes('hook:'), false);
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 502' }, 'hi'), /अस्थायी रूप से उपलब्ध नहीं/);
+
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 403' }), /not approved for pre-production/i);
+  assert.equal(formatAuthError({ message: 'Unexpected status code returned from hook: 403' }).includes('hook:'), false);
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 403' }, 'hi'), /प्री-प्रोडक्शन टेस्टिंग/);
+
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 429' }), /OTP request limit reached/i);
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 429' }, 'hi'), /OTP अनुरोध सीमा/);
+
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 400' }), /10-digit Indian mobile/i);
+  assert.match(formatAuthError({ message: 'Unexpected status code returned from hook: 400' }, 'hi'), /10 अंकों का भारतीय मोबाइल/);
+
+  assert.match(formatAuthError({ message: 'Failed to fetch' }), /Network error/i);
+  assert.match(formatAuthError({ message: 'Failed to fetch' }, 'hi'), /नेटवर्क त्रुटि/);
+
   assert.match(formatAuthError({ code: 'otp_expired', message: 'Token has expired or is invalid' }), /expired/i);
   assert.match(formatAuthError({ message: 'Invalid OTP provided' }), /Invalid 6-digit OTP/i);
   assert.match(formatAuthError({ code: 'phone_exists', message: 'already exists' }), /already linked/i);

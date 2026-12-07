@@ -957,3 +957,36 @@ test("Cumulative pre-production SMS cap holds across days and /healthz reports V
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
 });
+
+test("Rejects copy-paste corrupted ConnectOTP keys (e.g. CopyDone suffix) and captures upstreamStatusCode on failure", async () => {
+  const corruptedEnv: NodeJS.ProcessEnv = {
+    NODE_ENV: "production",
+    SUPABASE_URL: "https://jigbzsaaowtyaqhreplg.supabase.co",
+    ENABLE_PHONE_AUTH: "true",
+    SMS_PROVIDER: "connectotp",
+    CONNECTOTP_MODE: "live",
+    ALLOW_SIMULATED_SMS_TEST_MODE: "false",
+    CONNECTOTP_SECRET_KEY: "sk_live_sample_secret_value_0hvwCopyDone",
+    SUPABASE_AUTH_SMS_HOOK_SECRET: DEV_HOOK_SECRET,
+  };
+
+  const validation = validateConnectOtpKeyForEnv(corruptedEnv);
+  assert.equal(validation.ok, false);
+  const caps = resolveAuthCapabilities(corruptedEnv);
+  assert.equal(caps.phoneAuthEnabled, false);
+
+  const errRes = await dispatchViaConnectOtp({
+    phone: "+919876543210",
+    otp: "123456",
+    env: {
+      ...corruptedEnv,
+      CONNECTOTP_SECRET_KEY: "sk_live_valid_token_0hvw",
+    },
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ error: "Invalid API key" }), { status: 401 }),
+  });
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.httpStatus, 502);
+  assert.equal(errRes.upstreamStatusCode, 401);
+  assert.equal(errRes.errorMessage, "Invalid API key");
+});
